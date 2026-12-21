@@ -1,0 +1,21 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "tg-date-invite",
+  "main": "worker/index.ts",
+  "compatibility_date": "2025-05-01",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application"
+  },
+  "kv_namespaces": [
+    {
+      "binding": "INVITES_KV",
+      "id": "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+    }
+  ],
+  "vars": {
+    "TELEGRAM_BOT_USERNAME": "Forlovecon_bot",
+    "MINI_APP_SHORT_NAME": "invite"
+  }
+}

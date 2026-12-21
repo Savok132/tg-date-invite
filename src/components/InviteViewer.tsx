@@ -1,0 +1,658 @@
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import {
+  ArrowLeft,
+  ArrowUp,
+  CalendarPlus,
+  Check,
+  Clock,
+  ExternalLink,
+  Heart,
+  MapPin,
+  RotateCcw,
+  Share2,
+  Sparkles,
+} from 'lucide-react';
+import type { InviteConfig, StageChoice } from '../types/invite';
+import { DODGE_PHRASES } from '../lib/defaults';
+import { formatTicketDate } from '../lib/id';
+import { downloadIcsFile, getGoogleCalendarUrl } from '../lib/calendar';
+import {
+  buildTelegramShareUrl,
+  getTgUser,
+  hapticImpact,
+  hapticSelection,
+  hapticSuccess,
+  openExternalUrl,
+} from '../lib/telegram';
+import { submitInviteResponse } from '../lib/api';
+import { CatsIllustration } from './CatsIllustration';
+import { FloatingHeartsBg, PixelHeartsBg } from './PixelHeartsBg';
+import { HeartBurst, type BurstEvent } from './HeartBurst';
+import { MediaDisplay } from './MediaDisplay';
+
+export type ViewerStep = 'intro' | 'card' | 'exit' | 'question' | 'stages' | 'ticket';
+
+export interface ViewerJumpTarget {
+  step: ViewerStep;
+  stageIndex?: number;
+  seq: number;
+}
+
+interface InviteViewerProps {
+  invite: InviteConfig;
+  previewMode?: boolean;
+  jumpTarget?: ViewerJumpTarget | null;
+  onStepChange?: (step: ViewerStep) => void;
+  onBackToCreator?: () => void;
+}
+
+const BARCODE_WIDTHS = [3, 1, 2, 4, 1, 2, 1, 3, 2, 1, 4, 1, 2, 3, 1, 2, 2, 4, 1, 3, 1, 2, 1, 3, 2];
+
+const DODGE_SLOTS: Array<{ x: number; y: number }> = [
+  { x: 78, y: 0 },
+  { x: -78, y: 4 },
+  { x: 84, y: 18 },
+  { x: -84, y: 18 },
+  { x: 0, y: 20 },
+  { x: 56, y: -4 },
+  { x: -56, y: -4 },
+];
+
+export function InviteViewer({
+  invite,
+  previewMode = false,
+  jumpTarget = null,
+  onStepChange,
+  onBackToCreator,
+}: InviteViewerProps) {
+  const [step, setStep] = useState<ViewerStep>(jumpTarget?.step || 'intro');
+  const [stageIndex, setStageIndex] = useState(jumpTarget?.stageIndex ?? 0);
+  const [choices, setChoices] = useState<Record<string, StageChoice>>({});
+  const [dodgeCount, setDodgeCount] = useState(0);
+  const [dodgePos, setDodgePos] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [hoveringYes, setHoveringYes] = useState(false);
+  const [burst, setBurst] = useState<BurstEvent | null>(null);
+  const [calendarMenu, setCalendarMenu] = useState(false);
+  const [printKey, setPrintKey] = useState(0);
+  const [responseStatus, setResponseStatus] = useState<'idle' | 'sending' | 'sent' | 'notified' | 'manual'>('idle');
+  const [guestNote, setGuestNote] = useState('');
+  const sentOnceRef = useRef(false);
+  const lastJumpSeqRef = useRef<number>(-1);
+
+  const burstSeq = useRef(0);
+  const tgUser = useMemo(() => (previewMode ? null : getTgUser()), [previewMode]);
+  const recipientDisplay = invite.recipientName || tgUser?.first_name || '';
+
+  const goStep = (next: ViewerStep) => {
+    setStep(next);
+    onStepChange?.(next);
+  };
+
+  useEffect(() => {
+    if (!jumpTarget || jumpTarget.seq === lastJumpSeqRef.current) return;
+    lastJumpSeqRef.current = jumpTarget.seq;
+    setStep(jumpTarget.step);
+    if (typeof jumpTarget.stageIndex === 'number') setStageIndex(jumpTarget.stageIndex);
+    if (jumpTarget.step === 'ticket') setPrintKey((k) => k + 1);
+  }, [jumpTarget]);
+
+  const triggerBurst = (x?: number, y?: number) => {
+    burstSeq.current += 1;
+    setBurst({
+      id: burstSeq.current,
+      x: x ?? window.innerWidth / 2,
+      y: y ?? window.innerHeight / 2,
+    });
+  };
+
+  const triggerDodge = () => {
+    if (!invite.dodgingNo) return;
+    hapticImpact('light');
+    const next = dodgeCount + 1;
+    setDodgeCount(next);
+    const slot = DODGE_SLOTS[(next - 1) % DODGE_SLOTS.length];
+    const scale = previewMode ? 0.72 : 1;
+    setDodgePos({ x: Math.round(slot.x * scale), y: slot.y });
+  };
+
+  const goTicket = async (finalChoicesMap: Record<string, StageChoice>) => {
+    const orderedChoices = invite.stages
+      .map((s) => finalChoicesMap[s.id])
+      .filter((c): c is StageChoice => Boolean(c));
+
+    goStep('ticket');
+    setPrintKey((k) => k + 1);
+    hapticSuccess();
+
+    if (!previewMode && !sentOnceRef.current) {
+      sentOnceRef.current = true;
+      if (!invite.id) {
+        setResponseStatus('manual');
+        return;
+      }
+      setResponseStatus('sending');
+      const res = await submitInviteResponse(invite.id, {
+        accepted: true,
+        choices: orderedChoices,
+        dodgeCount,
+        note: guestNote.trim() || undefined,
+      });
+      setResponseStatus(res.notified ? 'notified' : 'sent');
+    }
+  };
+
+  const handleStageSelect = (stageId: string, stageTitle: string, optionId: string, emoji: string, label: string) => {
+    hapticSelection();
+    const updated = {
+      ...choices,
+      [stageId]: { stageId, stageTitle, optionId, emoji, label },
+    };
+    setChoices(updated);
+
+    window.setTimeout(() => {
+      if (stageIndex < invite.stages.length - 1) {
+        setStageIndex((idx) => idx + 1);
+      } else {
+        triggerBurst();
+        void goTicket(updated);
+      }
+    }, 260);
+  };
+
+  const handleRestart = () => {
+    goStep('intro');
+    setStageIndex(0);
+    setDodgeCount(0);
+    setDodgePos({ x: 0, y: 0 });
+    setCalendarMenu(false);
+    sentOnceRef.current = false;
+    setResponseStatus('idle');
+  };
+
+  const orderedChoices = invite.stages
+    .map((s) => choices[s.id])
+    .filter((c): c is StageChoice => Boolean(c));
+
+  const yesScale = Math.min(1.24, 1 + dodgeCount * 0.055);
+  const noButtonLabel =
+    invite.dodgingNo && dodgeCount > 0
+      ? DODGE_PHRASES[(dodgeCount - 1) % DODGE_PHRASES.length]
+      : invite.questionNoLabel || 'Подумаю';
+
+  const currentStage = invite.stages[Math.min(stageIndex, Math.max(0, invite.stages.length - 1))];
+  const stageProgress = invite.stages.length
+    ? ((stageIndex + 1) / invite.stages.length) * 100
+    : 100;
+
+  return (
+    <div
+      className={previewMode ? 'viewer-inner preview-mode' : 'viewer-fullscreen'}
+      data-theme={invite.theme}
+    >
+      <HeartBurst event={burst} />
+
+      {/* SCREEN 1: Dark navy pixel heart intro */}
+      {step === 'intro' && (
+        <div className="intro-screen">
+          <PixelHeartsBg />
+          <div className="intro-content">
+            <span className="intro-badge">
+              {recipientDisplay ? `Для ${recipientDisplay}` : 'Особливе запрошення'}
+            </span>
+            <button
+              type="button"
+              className="intro-heart-btn"
+              aria-label="Відкрити запрошення"
+              onClick={(e: MouseEvent<HTMLButtonElement>) => {
+                hapticImpact('medium');
+                triggerBurst(e.clientX, e.clientY);
+                window.setTimeout(() => goStep('card'), 220);
+              }}
+            >
+              <svg
+                className="intro-heart-svg"
+                width="148"
+                height="136"
+                viewBox="0 0 148 136"
+                fill="none"
+              >
+                <defs>
+                  <linearGradient id="introHeartGrad" x1="0" y1="0" x2="148" y2="136" gradientUnits="userSpaceOnUse">
+                    <stop stopColor="#ff74aa" />
+                    <stop offset="1" stopColor="#ff2e7a" />
+                  </linearGradient>
+                </defs>
+                <path
+                  d="M74 128C74 128 12 89 12 43C12 20 30 6 49 6C61 6 70 13 74 22C78 13 87 6 99 6C118 6 136 20 136 43C136 89 74 128 74 128Z"
+                  fill="url(#introHeartGrad)"
+                />
+                <ellipse cx="44" cy="30" rx="12" ry="6" transform="rotate(-28 44 30)" fill="rgba(255,255,255,0.34)" />
+              </svg>
+              <div className="intro-arrow">
+                <ArrowUp size={36} strokeWidth={3} />
+              </div>
+            </button>
+            <p className="intro-hint">
+              {invite.introHint || 'Натисни на серце — я дещо підготував для тебе'}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* SCREENS 2..FINAL */}
+      {step !== 'intro' && (
+        <div
+          className={`viewer-inner ${previewMode ? 'preview-stage-pad' : ''}`}
+          style={{ position: 'relative' }}
+        >
+          <FloatingHeartsBg />
+
+          {!previewMode && onBackToCreator && (
+            <div style={{ position: 'relative', zIndex: 5, padding: '12px 16px 0' }}>
+              <button type="button" className="back-link" onClick={onBackToCreator}>
+                <ArrowLeft size={16} />
+                Створити своє запрошення
+              </button>
+            </div>
+          )}
+
+          <div className="viewer-stage">
+            {/* SCREEN 2: Personalized media card */}
+            {step === 'card' && (
+              <div className="viewer-card">
+                <MediaDisplay media={invite.media} compact={previewMode} />
+                <div>
+                  <h2 className="viewer-title">
+                    {recipientDisplay ? `${recipientDisplay}, ` : ''}
+                    {invite.cardPrompt}
+                  </h2>
+                  {invite.senderName && (
+                    <p className="viewer-sub" style={{ marginTop: 6 }}>
+                      Від {invite.senderName} 💌
+                    </p>
+                  )}
+                </div>
+                <div className="viewer-btn-row">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={(e) => {
+                      hapticImpact('medium');
+                      triggerBurst(e.clientX, e.clientY);
+                      goStep('question');
+                    }}
+                  >
+                    <Sparkles size={17} />
+                    {invite.cardYesLabel || 'Так'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => {
+                      hapticImpact('light');
+                      goStep('exit');
+                    }}
+                  >
+                    {invite.cardNoLabel || 'Не знаю'}
+                  </button>
+                </div>
+                <button type="button" className="back-link" onClick={() => goStep('intro')}>
+                  <ArrowLeft size={15} />
+                  Назад
+                </button>
+              </div>
+            )}
+
+            {/* SCREEN 3: Playful "Are you sure you want to leave?" */}
+            {step === 'exit' && (
+              <div className="viewer-card">
+                <CatsIllustration sad size={previewMode ? 156 : 196} />
+                <div>
+                  <h2 className="viewer-title">{invite.exitTitle}</h2>
+                  <p className="viewer-sub" style={{ marginTop: 8 }}>{invite.exitSubtitle}</p>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-full"
+                  onClick={() => {
+                    hapticImpact('medium');
+                    goStep('question');
+                  }}
+                >
+                  {invite.exitStayLabel || 'Так, хочу'}
+                </button>
+                <button type="button" className="back-link" onClick={() => goStep('card')}>
+                  <ArrowLeft size={15} />
+                  Назад
+                </button>
+              </div>
+            )}
+
+            {/* SCREEN 4: Main question with dodging "No / Подумаю" button */}
+            {step === 'question' && (
+              <div className="viewer-card dodge-arena">
+                <CatsIllustration hugging={hoveringYes || dodgeCount >= 2} size={previewMode ? 160 : 204} />
+                <h2 className="viewer-title">{invite.questionText}</h2>
+
+                <div className="dodge-zone">
+                  <button
+                    type="button"
+                    className="btn btn-primary dodge-yes-btn"
+                    style={{ transform: `scale(${yesScale})`, minWidth: 168 }}
+                    onMouseEnter={() => setHoveringYes(true)}
+                    onMouseLeave={() => setHoveringYes(false)}
+                    onClick={(e) => {
+                      hapticSuccess();
+                      triggerBurst(e.clientX, e.clientY);
+                      if (invite.stages.length > 0) {
+                        setStageIndex(0);
+                        goStep('stages');
+                      } else {
+                        void goTicket(choices);
+                      }
+                    }}
+                  >
+                    <Heart size={17} fill="currentColor" />
+                    {invite.questionYesLabel || 'Звісно'}
+                  </button>
+
+                  <div className="dodge-lane">
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm dodge-no-btn"
+                      style={{
+                        transform: `translate(${dodgePos.x}px, ${dodgePos.y}px) scale(${Math.max(
+                          0.8,
+                          1 - dodgeCount * 0.03,
+                        )})`,
+                      }}
+                      onMouseEnter={() => {
+                        setHoveringYes(true);
+                        triggerDodge();
+                      }}
+                      onMouseLeave={() => setHoveringYes(false)}
+                      onClick={(e) => {
+                        if (invite.dodgingNo) {
+                          e.preventDefault();
+                          triggerDodge();
+                        } else {
+                          goStep('exit');
+                        }
+                      }}
+                    >
+                      {noButtonLabel}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="dodge-caption">
+                  {dodgeCount > 0 ? `Спроб натиснути «Ні»: ${dodgeCount} 😉` : ''}
+                </div>
+
+                <button type="button" className="back-link" onClick={() => goStep('card')}>
+                  <ArrowLeft size={15} />
+                  Назад
+                </button>
+              </div>
+            )}
+
+            {/* SCREEN 5+: Multi-stage date plan builder */}
+            {step === 'stages' && currentStage && (
+              <div className="viewer-card" key={currentStage.id}>
+                <div className="plan-progress">
+                  <div className="plan-step-text">
+                    Етап {stageIndex + 1} з {invite.stages.length}
+                  </div>
+                  <div className="progress-track" style={{ margin: '2px 0 4px' }}>
+                    <div className="progress-dashed">
+                      <div className="progress-fill" style={{ width: `${stageProgress}%` }} />
+                      <div className="progress-heart" style={{ left: `${stageProgress}%` }}>
+                        <Heart size={12} fill="currentColor" />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <h2 className="viewer-title">{currentStage.title}</h2>
+
+                <div className="plan-options">
+                  {currentStage.options.map((opt) => {
+                    const isSelected = choices[currentStage.id]?.optionId === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        className={`plan-option-btn ${isSelected ? 'selected' : ''}`}
+                        onClick={() =>
+                          handleStageSelect(currentStage.id, currentStage.title, opt.id, opt.emoji, opt.label)
+                        }
+                      >
+                        <span className="plan-emoji">{opt.emoji || '✨'}</span>
+                        <span>{opt.label}</span>
+                        <span className="plan-check">{isSelected && <Check size={14} strokeWidth={3} />}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  className="back-link"
+                  onClick={() => {
+                    if (stageIndex > 0) setStageIndex((i) => i - 1);
+                    else goStep('question');
+                  }}
+                >
+                  <ArrowLeft size={15} />
+                  Назад
+                </button>
+              </div>
+            )}
+
+            {/* SCREEN FINAL: Animated ticket printer */}
+            {step === 'ticket' && (
+              <div className="printer-wrap">
+                <div className="printer-head">
+                  <div className="printer-top-row">
+                    <span>Ticket Printer</span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <span className="printer-led" />
+                      Ready
+                    </span>
+                  </div>
+                  <div className="printer-slot" />
+                </div>
+
+                <div className="ticket-viewport">
+                  <div className="ticket-paper" key={printKey}>
+                    <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 4 }}>
+                      <Heart size={20} fill="currentColor" />
+                    </div>
+                    <div className="ticket-script">{invite.ticket.header || 'твій квиток на'}</div>
+                    <div className="ticket-title">{invite.ticket.title || 'Побачення'}</div>
+
+                    <div className="ticket-meta">
+                      <div className="ticket-meta-row">
+                        <span>📅</span>
+                        <span>{formatTicketDate(invite.ticket.date)}</span>
+                      </div>
+                      <div className="ticket-meta-row">
+                        <Clock size={16} />
+                        <span>{invite.ticket.time || '18:30'}</span>
+                      </div>
+                      <div className="ticket-meta-row">
+                        <span>{invite.ticket.locationEmoji || '📍'}</span>
+                        <span>{invite.ticket.location || 'Секретне місце'}</span>
+                      </div>
+                    </div>
+
+                    {orderedChoices.length > 0 && (
+                      <div className="ticket-choices">
+                        {orderedChoices.map((c) => (
+                          <span key={c.stageId} className="ticket-choice-pill">
+                            {c.emoji} {c.label}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    {invite.ticket.note && <div className="ticket-note">{invite.ticket.note}</div>}
+
+                    <div className="ticket-tear" />
+
+                    <div className="ticket-barcode-box">
+                      <svg width="180" height="32" viewBox="0 0 180 32" fill="#242136" aria-hidden="true">
+                        {(() => {
+                          let x = 6;
+                          return BARCODE_WIDTHS.map((w, i) => {
+                            const rect = (
+                              <rect
+                                key={i}
+                                x={x}
+                                y="2"
+                                width={w * 2}
+                                height="28"
+                                opacity={i % 2 === 0 ? 0.92 : 0.72}
+                              />
+                            );
+                            x += w * 2 + 2;
+                            return rect;
+                          });
+                        })()}
+                      </svg>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.72rem', fontWeight: 900 }}>
+                        <span>♥ ♥ ♥</span>
+                        <span>{recipientDisplay || 'ДЛЯ ТЕБЕ'}</span>
+                        <span>♥ ♥ ♥</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="ticket-actions">
+                  {!previewMode && responseStatus === 'notified' && (
+                    <div className="sent-pill">
+                      <Check size={15} />
+                      Відповідь надіслано в Telegram!
+                    </div>
+                  )}
+                  {!previewMode && responseStatus === 'sent' && (
+                    <div className="sent-pill">
+                      <Check size={15} />
+                      Вибір збережено!
+                    </div>
+                  )}
+                  {!previewMode && responseStatus === 'manual' && invite.senderUsername && (
+                    <div className="info-banner" style={{ textAlign: 'center', padding: '8px 12px' }}>
+                      Натисни <b>«Відповісти в TG»</b> нижче, щоб надіслати свій вибір!
+                    </div>
+                  )}
+
+                  {!previewMode && (
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <input
+                        className="input"
+                        style={{ background: 'rgba(255,255,255,0.9)', padding: '9px 12px', fontSize: '0.84rem' }}
+                        placeholder="Побажання чи коментар (необов'язково)"
+                        value={guestNote}
+                        onChange={(e) => setGuestNote(e.target.value)}
+                      />
+                      {guestNote.trim() && (
+                        <button
+                          type="button"
+                          className="btn btn-dark btn-sm"
+                          onClick={async () => {
+                            const res = await submitInviteResponse(invite.id, {
+                              accepted: true,
+                              choices: orderedChoices,
+                              dodgeCount,
+                              note: guestNote.trim(),
+                            });
+                            setResponseStatus(res.notified ? 'notified' : 'sent');
+                            setGuestNote('');
+                            hapticSuccess();
+                          }}
+                        >
+                          Надіслати
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-full"
+                    onClick={() => setCalendarMenu((v) => !v)}
+                  >
+                    <CalendarPlus size={18} />
+                    Додати в календар
+                  </button>
+
+                  {calendarMenu && (
+                    <div className="viewer-btn-row" style={{ animation: 'popIn 0.2s ease' }}>
+                      <button
+                        type="button"
+                        className="btn btn-dark btn-sm"
+                        onClick={() => {
+                          downloadIcsFile(invite, orderedChoices);
+                          hapticSuccess();
+                        }}
+                      >
+                        Apple / .ics
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => openExternalUrl(getGoogleCalendarUrl(invite, orderedChoices))}
+                      >
+                        Google Calendar
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="viewer-btn-row">
+                    {invite.ticket.locationUrl && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => openExternalUrl(invite.ticket.locationUrl!)}
+                      >
+                        <MapPin size={15} />
+                        Карта
+                        <ExternalLink size={13} />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => {
+                        const summary = orderedChoices.map((c) => `${c.emoji} ${c.label}`).join(', ');
+                        const notePart = guestNote.trim() ? `\nКоментар: ${guestNote.trim()}` : '';
+                        const shareText = `Я кажу ТАК на «${invite.ticket.title}» (${formatTicketDate(invite.ticket.date)} о ${invite.ticket.time})${summary ? `! Мій вибір: ${summary}` : ''}${dodgeCount > 0 ? ` (кнопка «Ні» тікала ${dodgeCount}×)` : ''}${notePart} 💖`;
+                        if (invite.senderUsername) {
+                          const cleanUser = invite.senderUsername.replace(/^@/, '');
+                          openExternalUrl(
+                            `https://t.me/${cleanUser}?text=${encodeURIComponent(shareText)}`,
+                          );
+                          return;
+                        }
+                        openExternalUrl(buildTelegramShareUrl(window.location.href, shareText));
+                      }}
+                    >
+                      <Share2 size={15} />
+                      {invite.senderUsername ? 'Відповісти в TG' : 'Поділитися'}
+                    </button>
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={handleRestart}>
+                      <RotateCcw size={15} />
+                      Ще раз
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

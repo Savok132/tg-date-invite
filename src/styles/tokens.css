@@ -1,0 +1,123 @@
+:root {
+  --font-sans: 'Nunito', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-script: 'Caveat', 'Segoe Script', cursive;
+
+  --navy: #181c38;
+  --navy-soft: #262b52;
+  --ink: #242136;
+  --ink-muted: #6c6782;
+  --surface: #ffffff;
+  --surface-soft: #fff6f9;
+  --line: rgba(36, 33, 54, 0.09);
+
+  /* Default Rose theme */
+  --accent: #ff4d8d;
+  --accent-strong: #e93275;
+  --accent-soft: #ffe3ee;
+  --accent-pale: #fff0f6;
+  --accent-glow: rgba(255, 77, 141, 0.36);
+  --bg-top: #fff5f9;
+  --bg-bottom: #ffdce9;
+  --ticket-top: #ff8fb8;
+  --ticket-bottom: #ff629d;
+  --ticket-ink: #ffffff;
+  --btn-secondary-bg: #f6e7ee;
+  --btn-secondary-ink: #5a4253;
+
+  --radius-sm: 12px;
+  --radius-md: 18px;
+  --radius-lg: 26px;
+  --radius-xl: 32px;
+  --radius-pill: 999px;
+
+  --shadow-card: 0 20px 50px -20px rgba(45, 19, 44, 0.2), 0 6px 18px -10px rgba(45, 19, 44, 0.08);
+  --shadow-btn: 0 12px 24px -10px var(--accent-glow);
+  --shadow-soft: 0 6px 20px -8px rgba(24, 28, 56, 0.14);
+}
+
+[data-theme='peach'] {
+  --accent: #ff7058;
+  --accent-strong: #e8553d;
+  --accent-soft: #ffe7df;
+  --accent-pale: #fff4ef;
+  --accent-glow: rgba(255, 112, 88, 0.34);
+  --bg-top: #fff8f4;
+  --bg-bottom: #ffe1d4;
+  --ticket-top: #ffa58d;
+  --ticket-bottom: #ff7d61;
+  --btn-secondary-bg: #f7eae4;
+  --btn-secondary-ink: #5e443b;
+}
+
+[data-theme='lavender'] {
+  --accent: #8b5cf6;
+  --accent-strong: #7340e8;
+  --accent-soft: #ede6ff;
+  --accent-pale: #f5f1ff;
+  --accent-glow: rgba(139, 92, 246, 0.34);
+  --bg-top: #f8f5ff;
+  --bg-bottom: #e7ddff;
+  --ticket-top: #b392ff;
+  --ticket-bottom: #8e63f7;
+  --btn-secondary-bg: #ece7f7;
+  --btn-secondary-ink: #463a64;
+}
+
+[data-theme='cream'] {
+  --accent: #e0527f;
+  --accent-strong: #c83a68;
+  --accent-soft: #f7e4e8;
+  --accent-pale: #fdf6f2;
+  --accent-glow: rgba(224, 82, 127, 0.28);
+  --bg-top: #fffaf4;
+  --bg-bottom: #f6e7de;
+  --ticket-top: #e89bb0;
+  --ticket-bottom: #d86c8b;
+  --btn-secondary-bg: #f1e6e1;
+  --btn-secondary-ink: #594446;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  font-family: var(--font-sans);
+  color: var(--ink);
+  background: var(--bg-top);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+button,
+input,
+textarea,
+select {
+  font-family: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+  border: none;
+  background: none;
+  padding: 0;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+img,
+svg,
+video {
+  display: block;
+}
