@@ -33,7 +33,7 @@ import { INVITE_PRESETS } from '../lib/defaults';
 import { makeId, formatDuration } from '../lib/id';
 import { compressImageFile, pickSupportedMimeType } from '../lib/media';
 import { publishInvite, uploadMediaFile } from '../lib/api';
-import { buildTelegramShareUrl, getTgUser, openExternalUrl } from '../lib/telegram';
+import { buildTelegramShareUrl, getTgUser, openExternalUrl, sendDataToBot } from '../lib/telegram';
 import { AudioSkinPreview } from './MediaDisplay';
 import { InviteViewer, type ViewerJumpTarget, type ViewerStep } from './InviteViewer';
 
@@ -381,12 +381,41 @@ export function Constructor({
       if (creatorChatId.trim()) {
         localStorage.setItem('tg_creator_chat_id', creatorChatId.trim());
       }
-      const meta = await publishInvite(invite, serverConfig, creatorChatId);
+      const tgUser = getTgUser();
+      const enriched: InviteConfig = {
+        ...invite,
+        senderUsername: invite.senderUsername || tgUser?.username || undefined,
+        senderName: invite.senderName || tgUser?.first_name || '',
+      };
+      const meta = await publishInvite(enriched, serverConfig, creatorChatId);
       setPublishedMeta(meta);
       onPublished(meta);
-      onToast('Запрошення створено! 🎉');
-    } catch {
-      onToast('Не вдалося зберегти запрошення');
+
+      // Якщо конструктор відкрито з клавіатури бота в Telegram — одразу відправляємо посилання в чат!
+      const sentToBot = sendDataToBot({
+        action: 'created_invite',
+        url: meta.shareUrl,
+        tgUrl: meta.tgUrl || '',
+        title: enriched.ticket.title || enriched.title,
+        recipient: enriched.recipientName,
+        date: enriched.ticket.date,
+        time: enriched.ticket.time,
+        location: enriched.ticket.location,
+        locationEmoji: enriched.ticket.locationEmoji,
+        question: enriched.questionText,
+      });
+
+      onToast(
+        sentToBot
+          ? 'Посилання відправлено в чат з ботом! 💌'
+          : 'Запрошення створено! 🎉',
+      );
+    } catch (err) {
+      onToast(
+        err instanceof Error
+          ? `Помилка: ${err.message}`
+          : 'Не вдалося зберегти запрошення',
+      );
     } finally {
       setPublishing(false);
     }

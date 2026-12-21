@@ -16,6 +16,7 @@ interface TgWebApp {
   ready: () => void;
   expand: () => void;
   close: () => void;
+  sendData?: (data: string) => void;
   openLink?: (url: string) => void;
   openTelegramLink?: (url: string) => void;
   HapticFeedback?: {
@@ -123,4 +124,21 @@ export function openExternalUrl(url: string): void {
 export function buildTelegramShareUrl(targetUrl: string, text: string): string {
   const params = new URLSearchParams({ url: targetUrl, text });
   return `https://t.me/share/url?${params.toString()}`;
+}
+
+/**
+ * Надсилає дані напряму в Telegram-бот (працює, якщо Mini App відкрито через Reply Keyboard button).
+ * Повертає true, якщо sendData було викликано успішно.
+ */
+export function sendDataToBot(payload: Record<string, unknown>): boolean {
+  const tg = getTgWebApp();
+  if (!tg?.sendData || !isInsideTelegram()) return false;
+  try {
+    const serialized = JSON.stringify(payload);
+    if (serialized.length > 4000) return false;
+    tg.sendData(serialized);
+    return true;
+  } catch {
+    return false;
+  }
 }

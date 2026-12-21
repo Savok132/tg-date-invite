@@ -93,7 +93,8 @@ function encodeCompact(compact) {
 
 function buildLinks(compact) {
   const encoded = encodeCompact(compact);
-  const webUrl = `${APP_URL}/#data=${encoded}`;
+  // ?d= (query param), бо Telegram web_app перезаписує #hash своїм #tgWebAppData=...
+  const webUrl = `${APP_URL}/?d=${encoded}`;
   const tgMiniAppUrl = encoded.length <= 512
     ? `https://t.me/${BOT_USERNAME}/${SHORT_NAME}?startapp=${encoded}`
     : null;
@@ -117,16 +118,22 @@ function saveState(state) {
 }
 
 async function tgCall(method, payload = {}) {
-  const res = await fetch(`${API_BASE}/${method}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  const data = await res.json();
-  if (!data.ok) {
-    console.error(`[TG ${method}]`, data.description || 'error');
+  try {
+    const res = await fetch(`${API_BASE}/${method}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(15_000),
+    });
+    const data = await res.json();
+    if (!data.ok) {
+      console.error(`[${new Date().toLocaleTimeString()}] [TG ${method}]`, data.description || 'error');
+    }
+    return data;
+  } catch (err) {
+    console.error(`[${new Date().toLocaleTimeString()}] [TG ${method} err]`, err instanceof Error ? err.message : err);
+    return { ok: false };
   }
-  return data;
 }
 
 const DEFAULT_STAGE1_PRESETS = {
@@ -234,9 +241,9 @@ async function sendMainMenu(chatId, firstName) {
     text: [
       `💌 <b>Привіт, ${name}!</b>`,
       '',
-      'Зберіть інтерактивне запрошення на побачення прямо тут у боті — а я одразу пришлю готове посилання для <b>Telegram Web</b> і телефону!',
+      'Збирай запрошення прямо тут у боті <b>або</b> у візуальному веб-конструкторі внизу — після створення посилання одразу прийде сюди в чат!',
       '',
-      'Всередині: темне серце для відкриття, вініл / CD / касета або котики, кнопка «Ні», яка тікає, етапи вибору плану та анімований друк квитка з календарем.',
+      '<i>Порада: кнопка внизу «🎨 Веб-конструктор (шле силку сюди)» автоматично відправляє готове посилання в цей чат.</i>',
     ].join('\n'),
     reply_markup: {
       inline_keyboard: [
@@ -248,6 +255,20 @@ async function sendMainMenu(chatId, firstName) {
         ],
         [{ text: '🎨 Відкрити Mini App-конструктор', web_app: { url: APP_URL } }],
       ],
+    },
+  });
+
+  // Persistent Reply Keyboard button — єдиний тип кнопки Telegram, де працює sendData() назад у бота!
+  await tgCall('sendMessage', {
+    chat_id: chatId,
+    text: '👇 Кнопка швидкого запуску конструктора:',
+    reply_markup: {
+      keyboard: [
+        [{ text: '🎨 Веб-конструктор (шле силку сюди)', web_app: { url: APP_URL } }],
+        [{ text: '✨ Нове запрошення в боті' }],
+      ],
+      resize_keyboard: true,
+      is_persistent: true,
     },
   });
 }
@@ -589,18 +610,51 @@ async function handleMessage(state, msg) {
   const chatId = msg.chat?.id;
   if (!chatId) return;
 
-  // Handle web_app_data if launched via KeyboardButton
+  // Handle web_app_data from Reply Keyboard web_app button (Constructor sends created link right back to Telegram!)
   if (msg.web_app_data?.data) {
     try {
       const payload = JSON.parse(msg.web_app_data.data);
+      if (payload.action === 'created_invite' && payload.url) {
+        const webUrl = String(payload.url);
+        const shareText = encodeURIComponent('Я підготував для тебе особливе запрошення 💌');
+        const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(webUrl)}&text=${shareText}`;
+        const lines = [
+          `🎉 <b>Отримав посилання з веб-конструктора!</b>`,
+          '',
+          payload.recipient ? `Для: <b>${escapeHtml(payload.recipient)}</b>` : '',
+          payload.title ? `Подія: <b>${escapeHtml(payload.title)}</b>` : '',
+          payload.date ? `📅 Дата: <b>${escapeHtml(formatDateRu(payload.date))}</b>${payload.time ? ` о <b>${escapeHtml(payload.time)}</b>` : ''}` : '',
+          payload.location ? `📍 Місце: ${escapeHtml(payload.locationEmoji || '📍')} <b>${escapeHtml(payload.location)}</b>` : '',
+          '',
+          `<b>Посилання для Telegram Web і браузера:</b>`,
+          `<a href="${webUrl}">Відкрити запрошення 💌</a>`,
+          `<code>${webUrl}</code>`,
+          payload.tgUrl ? `\n<b>Коротке Mini App посилання:</b>\n<code>${payload.tgUrl}</code>` : '',
+        ].filter(Boolean);
+        await tgCall('sendMessage', {
+          chat_id: chatId,
+          parse_mode: 'HTML',
+          disable_web_page_preview: true,
+          text: lines.join('\n'),
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: '💌 Відкрити запрошення прямо тут', web_app: { url: webUrl } }],
+              [{ text: '📤 Надіслати в чат Telegram', url: shareUrl }],
+              [{ text: '✨ Зібрати ще одне', callback_data: 'wiz:start' }],
+            ],
+          },
+        });
+        console.log(`[${new Date().toLocaleTimeString()}] forwarded created_invite to chat=${chatId}`);
+        return;
+      }
       const notifyTarget = DEFAULT_CHAT_ID || chatId;
       await tgCall('sendMessage', {
         chat_id: notifyTarget,
         parse_mode: 'HTML',
         text: `💌 <b>Відповідь із Mini App!</b>\n${escapeHtml(JSON.stringify(payload, null, 2))}`,
       });
-    } catch {
-      // ignore
+    } catch (err) {
+      console.error('[web_app_data err]', err);
     }
     return;
   }
@@ -613,7 +667,7 @@ async function handleMessage(state, msg) {
     return sendMainMenu(chatId, msg.from?.first_name);
   }
 
-  if (text.startsWith('/new')) {
+  if (text.startsWith('/new') || text === '✨ Нове запрошення в боті') {
     state.sessions[chatId] = { step: 'recipient', draft: newDraft(msg.from) };
     saveState(state);
     return sendStepPrompt(chatId, state.sessions[chatId]);
@@ -757,18 +811,23 @@ async function main() {
           timeout: 25,
           allowed_updates: ['message', 'callback_query'],
         }),
+        signal: AbortSignal.timeout(35_000),
       });
       const data = await res.json();
       if (!data.ok) {
+        console.error(`[${new Date().toLocaleTimeString()}] [getUpdates]`, data.description || 'not ok');
         await new Promise((r) => setTimeout(r, 3000));
         continue;
       }
 
       for (const upd of data.result || []) {
         state.offset = upd.update_id + 1;
+        const ts = new Date().toLocaleTimeString();
         if (upd.callback_query) {
+          console.log(`[${ts}] cb=${upd.callback_query.data} from=${upd.callback_query.from?.id}`);
           await handleCallback(state, upd.callback_query);
         } else if (upd.message) {
+          console.log(`[${ts}] msg="${(upd.message.text || '').slice(0, 40)}" from=${upd.message.from?.id}`);
           await handleMessage(state, upd.message);
         }
         saveState(state);

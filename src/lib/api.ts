@@ -68,10 +68,12 @@ async function buildShareUrls(
   shortName: string,
   isStatic: boolean,
 ): Promise<{ shareUrl: string; tgUrl?: string }> {
-  const originBase = `${window.location.origin}${window.location.pathname.replace(/\/$/, '')}`;
+  const cleanPath = window.location.pathname.replace(/\/index\.html$/, '').replace(/\/$/, '');
+  const originBase = `${window.location.origin}${cleanPath}`;
   if (isStatic) {
     const encoded = await encodeInviteCompactAsync(invite);
-    const shareUrl = `${originBase}/#data=${encoded}`;
+    // Використовуємо ?d= (query param), бо Telegram web_app перезаписує #hash своїм #tgWebAppData=...
+    const shareUrl = `${originBase}/?d=${encoded}`;
     const tgUrl =
       botUsername && encoded.length <= 512
         ? shortName
@@ -174,9 +176,16 @@ export async function loadInviteById(id: string): Promise<InviteConfig | null> {
   return localMap[id] ?? null;
 }
 
+export async function loadInviteFromQuery(): Promise<InviteConfig | null> {
+  const params = new URLSearchParams(window.location.search);
+  const encoded = params.get('d') || params.get('data');
+  if (!encoded) return null;
+  return decodeInvitePayloadAsync(encoded);
+}
+
 export async function loadInviteFromHash(): Promise<InviteConfig | null> {
   const hash = window.location.hash || '';
-  const match = hash.match(/data=([A-Za-z0-9_-]+)/);
+  const match = hash.match(/data=([A-Za-z0-9_%-]+)/);
   if (!match) return null;
   return decodeInvitePayloadAsync(match[1]);
 }
@@ -273,9 +282,13 @@ export function getSavedInvites(): SavedInviteMeta[] {
 }
 
 function saveInviteMeta(meta: SavedInviteMeta): void {
-  const list = getSavedInvites().filter((i) => i.id !== meta.id);
-  list.unshift(meta);
-  localStorage.setItem(SAVED_KEY, JSON.stringify(list.slice(0, 30)));
+  try {
+    const list = getSavedInvites().filter((i) => i.id !== meta.id);
+    list.unshift(meta);
+    localStorage.setItem(SAVED_KEY, JSON.stringify(list.slice(0, 30)));
+  } catch {
+    // Не блокуємо створення посилання, якщо localStorage заповнений (наприклад, велике фото)
+  }
 }
 
 function saveLocalInvite(id: string, invite: InviteConfig): void {

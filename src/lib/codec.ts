@@ -2,8 +2,8 @@ import type { AudioTheme, ImagePreset, InviteConfig, InviteTheme, MediaType } fr
 import { createDefaultInvite } from './defaults';
 
 /**
- * Компактне представлення запрошення для коротких Telegram startapp / #data посилань.
- * Стискається через deflate-raw + base64url (префікс `z`).
+ * Компактне представлення запрошення для коротких `?d=` / `#data=` / `startapp=` посилань.
+ * Стискається через deflate-raw + base64url (префікс `z`), із безпечним fallback на `j`.
  */
 export interface CompactInvite {
   r?: string; // recipientName
@@ -38,7 +38,8 @@ function bytesToBase64Url(bytes: Uint8Array): string {
 }
 
 function base64UrlToBytes(str: string): Uint8Array {
-  const padded = str.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((str.length + 3) % 4);
+  const cleaned = str.replace(/[^A-Za-z0-9_-]/g, '');
+  const padded = cleaned.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((cleaned.length + 3) % 4);
   const binary = atob(padded);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) {
@@ -83,8 +84,8 @@ export function fromCompact(c: CompactInvite): InviteConfig {
   return {
     ...base,
     title: c.ti || base.title,
-    recipientName: c.r ?? base.recipientName,
-    senderName: c.s ?? base.senderName,
+    recipientName: c.r ?? '',
+    senderName: c.s ?? '',
     senderUsername: c.u || base.senderUsername,
     introHint: c.ih || base.introHint,
     cardPrompt: c.cp || base.cardPrompt,
@@ -127,12 +128,18 @@ export function fromCompact(c: CompactInvite): InviteConfig {
 
 async function deflateBytes(input: Uint8Array): Promise<Uint8Array | null> {
   if (typeof CompressionStream === 'undefined') return null;
-  const cs = new CompressionStream('deflate-raw');
-  const writer = cs.writable.getWriter();
-  await writer.write(input as unknown as BufferSource);
-  await writer.close();
-  const buf = await new Response(cs.readable).arrayBuffer();
-  return new Uint8Array(buf);
+  try {
+    const cs = new CompressionStream('deflate-raw');
+    // Читаємо і пишемо ПАРАЛЕЛЬНО, щоб уникнути deadlock у WebView / Chrome!
+    const readPromise = new Response(cs.readable).arrayBuffer();
+    const writer = cs.writable.getWriter();
+    await writer.write(input as unknown as BufferSource);
+    await writer.close();
+    const buf = await readPromise;
+    return new Uint8Array(buf);
+  } catch {
+    return null;
+  }
 }
 
 async function inflateBytes(input: Uint8Array): Promise<Uint8Array> {
@@ -140,10 +147,11 @@ async function inflateBytes(input: Uint8Array): Promise<Uint8Array> {
     throw new Error('DecompressionStream unavailable');
   }
   const ds = new DecompressionStream('deflate-raw');
+  const readPromise = new Response(ds.readable).arrayBuffer();
   const writer = ds.writable.getWriter();
   await writer.write(input as unknown as BufferSource);
   await writer.close();
-  const buf = await new Response(ds.readable).arrayBuffer();
+  const buf = await readPromise;
   return new Uint8Array(buf);
 }
 
@@ -166,13 +174,14 @@ export function encodeInviteForHash(invite: InviteConfig): string {
 export async function decodeInvitePayloadAsync(encoded: string): Promise<InviteConfig | null> {
   try {
     if (!encoded) return null;
-    if (encoded.startsWith('z')) {
-      const compressed = base64UrlToBytes(encoded.slice(1));
+    const trimmed = decodeURIComponent(encoded).trim();
+    if (trimmed.startsWith('z')) {
+      const compressed = base64UrlToBytes(trimmed.slice(1));
       const raw = await inflateBytes(compressed);
       const parsed = JSON.parse(new TextDecoder().decode(raw)) as CompactInvite;
       return fromCompact(parsed);
     }
-    const rawStr = encoded.startsWith('j') ? encoded.slice(1) : encoded;
+    const rawStr = trimmed.startsWith('j') ? trimmed.slice(1) : trimmed;
     const bytes = base64UrlToBytes(rawStr);
     const parsed = JSON.parse(new TextDecoder().decode(bytes)) as Record<string, unknown>;
     if (!parsed || typeof parsed !== 'object') return null;

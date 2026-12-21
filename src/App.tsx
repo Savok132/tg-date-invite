@@ -8,6 +8,7 @@ import {
   loadInviteById,
   loadInviteFromHash,
   loadInviteFromParam,
+  loadInviteFromQuery,
 } from './lib/api';
 import { getStartParam, initTelegramApp } from './lib/telegram';
 import { Constructor } from './components/Constructor';
@@ -43,7 +44,15 @@ export function App() {
     void fetchServerConfig().then(setServerConfig);
 
     void (async () => {
-      // 1. #data=... (GitHub Pages / Telegram Web static link)
+      // 1. ?d=... (query param — Telegram Web / web_app НЕ перезаписує його!)
+      const fromQuery = await loadInviteFromQuery();
+      if (fromQuery) {
+        setViewingInvite(fromQuery);
+        setRoute('view');
+        return;
+      }
+
+      // 2. #data=... (старий формат посилань)
       const fromHash = await loadInviteFromHash();
       if (fromHash) {
         setViewingInvite(fromHash);
@@ -51,7 +60,7 @@ export function App() {
         return;
       }
 
-      // 2. /i/<id> or Telegram startapp=<id|z...|j...>
+      // 3. /i/<id> or Telegram startapp=<id|z...|j...>
       const pathMatch = window.location.pathname.match(/\/i\/([a-zA-Z0-9_-]+)/);
       const targetId = pathMatch?.[1] || getStartParam();
       if (!targetId) return;
@@ -95,8 +104,15 @@ export function App() {
           invite={viewingInvite}
           onBackToCreator={() => {
             setRoute('create');
-            if (window.location.pathname.startsWith('/i/') || window.location.hash.includes('data=')) {
-              window.history.replaceState({}, '', '/');
+            const cleanUrl = window.location.pathname.startsWith('/i/')
+              ? '/'
+              : window.location.pathname;
+            if (
+              window.location.pathname.startsWith('/i/') ||
+              window.location.search.includes('d=') ||
+              window.location.hash.includes('data=')
+            ) {
+              window.history.replaceState({}, '', cleanUrl);
             }
           }}
         />
