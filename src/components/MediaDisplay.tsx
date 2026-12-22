@@ -87,9 +87,15 @@ export function MediaDisplay({ media, compact = false }: MediaDisplayProps) {
     setIsPlaying(false);
     setProgress(0);
     setCurrentTime(0);
+    setDuration(media.durationSec || 12);
     stopSynthRef.current?.();
     stopSynthRef.current = null;
-  }, [media.type, media.url, media.audioTheme]);
+  }, [media.type, media.url, media.audioTheme, media.durationSec]);
+
+  // У щойно записаних файлах тривалість Infinity: тоді лишаємо виміряну під час запису
+  const readDuration = (el: HTMLMediaElement) => {
+    if (Number.isFinite(el.duration)) setDuration(el.duration);
+  };
 
   // Синтезована мелодія для демо, якщо своє голосове ще не додано
   useEffect(() => {
@@ -189,12 +195,10 @@ export function MediaDisplay({ media, compact = false }: MediaDisplayProps) {
                 playsInline
                 loop
                 muted={muted}
-                onTimeUpdate={(e) => {
-                  const v = e.currentTarget;
-                  if (v.duration) {
-                    setProgress((v.currentTime / v.duration) * 100);
-                  }
-                }}
+                onLoadedMetadata={(e) => readDuration(e.currentTarget)}
+                onTimeUpdate={(e) =>
+                  setProgress(Math.min(100, (e.currentTarget.currentTime / duration) * 100))
+                }
                 onEnded={() => setIsPlaying(false)}
               />
               {!isPlaying && (
@@ -260,11 +264,11 @@ export function MediaDisplay({ media, compact = false }: MediaDisplayProps) {
           ref={audioRef}
           src={media.url}
           preload="metadata"
-          onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 0)}
+          onLoadedMetadata={(e) => readDuration(e.currentTarget)}
           onTimeUpdate={(e) => {
-            const a = e.currentTarget;
-            setCurrentTime(a.currentTime);
-            if (a.duration) setProgress((a.currentTime / a.duration) * 100);
+            const { currentTime: now } = e.currentTarget;
+            setCurrentTime(now);
+            setProgress(Math.min(100, (now / duration) * 100));
           }}
           onEnded={() => {
             setIsPlaying(false);
@@ -321,10 +325,10 @@ export function MediaDisplay({ media, compact = false }: MediaDisplayProps) {
         <div
           className="audio-bar"
           onClick={(e) => {
-            if (!media.url || !audioRef.current || !audioRef.current.duration) return;
+            if (!audioRef.current) return;
             const rect = e.currentTarget.getBoundingClientRect();
             const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
-            audioRef.current.currentTime = ratio * audioRef.current.duration;
+            audioRef.current.currentTime = ratio * duration;
           }}
         >
           <div className="audio-bar-fill" style={{ width: `${progress}%` }} />
@@ -333,7 +337,7 @@ export function MediaDisplay({ media, compact = false }: MediaDisplayProps) {
       </div>
 
       {!media.url && (
-        <span className="audio-hint">Натисни ▶, щоб послухати демо-мелодію (або запиши своє голосове)</span>
+        <span className="audio-hint">Натисни ▶, щоб послухати мелодію</span>
       )}
     </div>
   );

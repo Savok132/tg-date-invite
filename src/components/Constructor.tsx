@@ -1,4 +1,12 @@
-import { useEffect, useRef, useState, type ChangeEvent } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type Dispatch,
+  type ReactNode,
+  type SetStateAction,
+} from 'react';
 import {
   ArrowDown,
   ArrowLeft,
@@ -29,7 +37,7 @@ import type {
   SavedInviteMeta,
   ServerConfig,
 } from '../types/invite';
-import { INVITE_PRESETS } from '../lib/defaults';
+import { createInvitePresets, futureDateIso } from '../lib/defaults';
 import { makeId, formatDuration } from '../lib/id';
 import { compressImageFile, pickSupportedMimeType } from '../lib/media';
 import { publishInvite, uploadMediaFile } from '../lib/api';
@@ -39,12 +47,16 @@ import { InviteViewer, type ViewerJumpTarget, type ViewerStep } from './InviteVi
 
 interface ConstructorProps {
   invite: InviteConfig;
-  onChange: (next: InviteConfig) => void;
+  onChange: Dispatch<SetStateAction<InviteConfig>>;
   serverConfig: ServerConfig;
-  onPublished: (meta: SavedInviteMeta) => void;
+  onPublished: () => void;
   onOpenViewer: (invite: InviteConfig) => void;
   onToast: (msg: string) => void;
 }
+
+/** Стільки приймає worker/index.ts */
+const MAX_UPLOAD_MB = 18;
+const MAX_CIRCLE_SEC = 60;
 
 const STUDIO_STEPS = [
   { id: 0, label: 'Тексти', emoji: '💌' },
@@ -73,6 +85,12 @@ const IMAGE_PRESETS: Array<{ id: ImagePreset; label: string; emoji: string }> = 
   { id: 'coffee', label: 'Кава', emoji: '☕' },
 ];
 
+const MEDIA_TABS: Array<{ id: MediaType; label: string; icon: ReactNode }> = [
+  { id: 'image', label: 'Зображення', icon: <ImageIcon size={16} /> },
+  { id: 'voice', label: 'Голосове', icon: <Mic size={16} /> },
+  { id: 'circle', label: 'Кружок', icon: <Video size={16} /> },
+];
+
 const PREVIEW_JUMPS: Array<{ id: ViewerStep; label: string }> = [
   { id: 'intro', label: 'Серце' },
   { id: 'card', label: 'Картка' },
@@ -95,6 +113,8 @@ export function Constructor({
   const [jumpTarget, setJumpTarget] = useState<ViewerJumpTarget>({ step: 'intro', seq: 0 });
   const jumpSeqRef = useRef(0);
   const [uploading, setUploading] = useState(false);
+  // Файли й автоматичні відповіді можливі лише з сервером (worker/)
+  const canUpload = serverConfig.persistent;
 
   const jumpPreview = (step: ViewerStep, stageIndex?: number) => {
     jumpSeqRef.current += 1;
@@ -108,19 +128,10 @@ export function Constructor({
     return tgUser?.id ? String(tgUser.id) : localStorage.getItem('tg_creator_chat_id') || '';
   });
 
-  // Audio recording state
-  const [recordingAudio, setRecordingAudio] = useState(false);
-  const [audioRecSec, setAudioRecSec] = useState(0);
-  const audioRecorderRef = useRef<MediaRecorder | null>(null);
-  const audioTimerRef = useRef<number | null>(null);
-
-  // Video circle recording state
-  const [recordingVideo, setRecordingVideo] = useState(false);
-  const [videoRecSec, setVideoRecSec] = useState(0);
-  const videoRecorderRef = useRef<MediaRecorder | null>(null);
-  const videoTimerRef = useRef<number | null>(null);
-  const videoPreviewRef = useRef<HTMLVideoElement | null>(null);
-  const videoStreamRef = useRef<MediaStream | null>(null);
+  const [recording, setRecording] = useState(false);
+  const [recSec, setRecSec] = useState(0);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recTimerRef = useRef<number | undefined>(undefined);
 
   const prevStudioStepRef = useRef(studioStep);
   useEffect(() => {
@@ -134,177 +145,84 @@ export function Constructor({
 
   useEffect(() => {
     return () => {
-      if (audioTimerRef.current) window.clearInterval(audioTimerRef.current);
-      if (videoTimerRef.current) window.clearInterval(videoTimerRef.current);
-      audioRecorderRef.current?.stream.getTracks().forEach((t) => t.stop());
-      videoStreamRef.current?.getTracks().forEach((t) => t.stop());
+      window.clearInterval(recTimerRef.current);
+      const recorder = recorderRef.current;
+      if (!recorder) return;
+      recorder.onstop = null;
+      recorder.stream.getTracks().forEach((t) => t.stop());
     };
   }, []);
 
-  const update = (patch: Partial<InviteConfig>) => onChange({ ...invite, ...patch });
+  // Через функцію: завантаження триває секунди, і правки, зроблені за цей час, не мають зникнути
+  const update = (patch: Partial<InviteConfig>) => onChange((cur) => ({ ...cur, ...patch }));
   const updateMedia = (patch: Partial<InviteConfig['media']>) =>
-    onChange({ ...invite, media: { ...invite.media, ...patch } });
+    onChange((cur) => ({ ...cur, media: { ...cur.media, ...patch } }));
   const updateTicket = (patch: Partial<InviteConfig['ticket']>) =>
-    onChange({ ...invite, ticket: { ...invite.ticket, ...patch } });
+    onChange((cur) => ({ ...cur, ticket: { ...cur.ticket, ...patch } }));
 
-  const handlePhotoUpload = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  /** Завантажує фото, голосове чи кружок на сервер і ставить на екран запрошення */
+  const addMedia = async (type: MediaType, source: Blob, durationSec?: number) => {
     setUploading(true);
     try {
-      const compressed = await compressImageFile(file);
-      const uploaded = await uploadMediaFile(compressed, 'image/jpeg', serverConfig);
-      updateMedia({ type: 'image', url: uploaded.url });
+      const blob = type === 'image' ? await compressImageFile(source) : source;
+      if (blob.size > MAX_UPLOAD_MB * 1024 * 1024) {
+        onToast(`Файл завеликий (максимум ${MAX_UPLOAD_MB} МБ)`);
+        return;
+      }
+      updateMedia({ type, url: await uploadMediaFile(blob), durationSec });
       jumpPreview('card');
-      onToast(uploaded.remote ? 'Фото завантажено!' : 'Фото додано для превʼю');
+      onToast('Додано! Перевір у превʼю');
     } catch {
-      onToast('Не вдалося обробити фото');
+      onToast('Не вдалося завантажити файл');
     } finally {
       setUploading(false);
-      e.target.value = '';
     }
   };
 
-  const handleAudioUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+  const handleFile = (type: MediaType) => (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    if (file.size > 15 * 1024 * 1024) {
-      onToast('Файл завеликий (максимум 15 МБ)');
-      return;
-    }
-    setUploading(true);
-    try {
-      const uploaded = await uploadMediaFile(file, file.type || 'audio/mpeg', serverConfig);
-      updateMedia({ type: 'voice', url: uploaded.url });
-      jumpPreview('card');
-      onToast(uploaded.remote ? 'Голосове завантажено!' : 'Голосове додано для превʼю');
-    } catch {
-      onToast('Не вдалося завантажити аудіо');
-    } finally {
-      setUploading(false);
-      e.target.value = '';
-    }
+    e.target.value = '';
+    if (file) void addMedia(type, file);
   };
 
-  const handleVideoUpload = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (file.size > 18 * 1024 * 1024) {
-      onToast('Відео завелике (максимум 18 МБ)');
-      return;
-    }
-    setUploading(true);
+  const startRecording = async (type: 'voice' | 'circle') => {
     try {
-      const uploaded = await uploadMediaFile(file, file.type || 'video/mp4', serverConfig);
-      updateMedia({ type: 'circle', url: uploaded.url });
-      jumpPreview('card');
-      onToast(uploaded.remote ? 'Кружок завантажено!' : 'Кружок додано для превʼю');
-    } catch {
-      onToast('Не вдалося завантажити відео');
-    } finally {
-      setUploading(false);
-      e.target.value = '';
-    }
-  };
-
-  const startAudioRecording = async () => {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mimeType = pickSupportedMimeType(['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg']);
-      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
-      const chunks: BlobPart[] = [];
-      recorder.ondataavailable = (ev) => {
-        if (ev.data.size > 0) chunks.push(ev.data);
-      };
-      recorder.onstop = async () => {
-        stream.getTracks().forEach((t) => t.stop());
-        if (audioTimerRef.current) window.clearInterval(audioTimerRef.current);
-        setRecordingAudio(false);
-        const type = recorder.mimeType || 'audio/webm';
-        const blob = new Blob(chunks, { type });
-        if (!blob.size) return;
-        setUploading(true);
-        try {
-          const uploaded = await uploadMediaFile(blob, type, serverConfig);
-          updateMedia({ type: 'voice', url: uploaded.url, durationSec: audioRecSec || 1 });
-          jumpPreview('card');
-          onToast('Голосове записано! 🎙️');
-        } finally {
-          setUploading(false);
-        }
-      };
-      audioRecorderRef.current = recorder;
-      setAudioRecSec(0);
-      setRecordingAudio(true);
-      recorder.start();
-      const started = Date.now();
-      audioTimerRef.current = window.setInterval(() => {
-        setAudioRecSec(Math.floor((Date.now() - started) / 1000));
-      }, 250);
-    } catch {
-      onToast('Немає доступу до мікрофона');
-    }
-  };
-
-  const stopAudioRecording = () => {
-    audioRecorderRef.current?.stop();
-  };
-
-  const startVideoRecording = async () => {
-    try {
+      const isCircle = type === 'circle';
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'user', width: { ideal: 480 }, height: { ideal: 480 } },
         audio: true,
+        video: isCircle && { facingMode: 'user', width: { ideal: 480 }, height: { ideal: 480 } },
       });
-      videoStreamRef.current = stream;
-      const mimeType = pickSupportedMimeType(['video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4']);
-      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
-      const chunks: BlobPart[] = [];
-      recorder.ondataavailable = (ev) => {
-        if (ev.data.size > 0) chunks.push(ev.data);
-      };
-      recorder.onstop = async () => {
-        stream.getTracks().forEach((t) => t.stop());
-        videoStreamRef.current = null;
-        if (videoTimerRef.current) window.clearInterval(videoTimerRef.current);
-        setRecordingVideo(false);
-        const type = recorder.mimeType || 'video/webm';
-        const blob = new Blob(chunks, { type });
-        if (!blob.size) return;
-        setUploading(true);
-        try {
-          const uploaded = await uploadMediaFile(blob, type, serverConfig);
-          updateMedia({ type: 'circle', url: uploaded.url, durationSec: videoRecSec || 1 });
-          jumpPreview('card');
-          onToast('Відео-кружок записано! 🎬');
-        } finally {
-          setUploading(false);
-        }
-      };
-      videoRecorderRef.current = recorder;
-      setVideoRecSec(0);
-      setRecordingVideo(true);
-      requestAnimationFrame(() => {
-        if (videoPreviewRef.current) {
-          videoPreviewRef.current.srcObject = stream;
-          videoPreviewRef.current.play().catch(() => {});
-        }
-      });
-      recorder.start();
+      const mimeType = pickSupportedMimeType(
+        isCircle
+          ? ['video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4']
+          : ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'],
+      );
+      const recorder = new MediaRecorder(stream, { mimeType });
+      const chunks: Blob[] = [];
       const started = Date.now();
-      videoTimerRef.current = window.setInterval(() => {
-        const elapsed = Math.floor((Date.now() - started) / 1000);
-        setVideoRecSec(elapsed);
-        if (elapsed >= 60) recorder.stop();
+      const elapsedSec = () => Math.floor((Date.now() - started) / 1000);
+      recorder.ondataavailable = (ev) => chunks.push(ev.data);
+      recorder.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        window.clearInterval(recTimerRef.current);
+        setRecording(false);
+        const blob = new Blob(chunks, { type: recorder.mimeType });
+        if (blob.size) void addMedia(type, blob, elapsedSec() || 1);
+      };
+      recorder.start();
+      recorderRef.current = recorder;
+      recTimerRef.current = window.setInterval(() => {
+        setRecSec(elapsedSec());
+        if (isCircle && elapsedSec() >= MAX_CIRCLE_SEC && recorder.state === 'recording') recorder.stop();
       }, 250);
+      setRecSec(0);
+      setRecording(true);
     } catch {
       onToast('Немає доступу до камери або мікрофона');
     }
   };
 
-  const stopVideoRecording = () => {
-    videoRecorderRef.current?.stop();
-  };
+  const stopRecording = () => recorderRef.current?.stop();
 
   // Stage builder helpers
   const addStage = () => {
@@ -381,32 +299,13 @@ export function Constructor({
       if (creatorChatId.trim()) {
         localStorage.setItem('tg_creator_chat_id', creatorChatId.trim());
       }
-      const tgUser = getTgUser();
-      const enriched: InviteConfig = {
-        ...invite,
-        senderUsername: invite.senderUsername || tgUser?.username || undefined,
-        senderName: invite.senderName || tgUser?.first_name || '',
-      };
-      const meta = await publishInvite(enriched, serverConfig, creatorChatId);
+      const meta = await publishInvite(invite, serverConfig, creatorChatId);
       setPublishedMeta(meta);
-      onPublished(meta);
+      onPublished();
 
-      // Якщо конструктор відкрито з клавіатури бота в Telegram — одразу відправляємо посилання в чат!
-      const sentToBot = sendDataToBot({
-        action: 'created_invite',
-        url: meta.shareUrl,
-        tgUrl: meta.tgUrl || '',
-        title: enriched.ticket.title || enriched.title,
-        recipient: enriched.recipientName,
-        date: enriched.ticket.date,
-        time: enriched.ticket.time,
-        location: enriched.ticket.location,
-        locationEmoji: enriched.ticket.locationEmoji,
-        question: enriched.questionText,
-      });
-
+      // Якщо конструктор відкрито кнопкою клавіатури бота, посилання одразу йде в чат
       onToast(
-        sentToBot
+        sendDataToBot({ url: meta.shareUrl })
           ? 'Посилання відправлено в чат з ботом! 💌'
           : 'Запрошення створено! 🎉',
       );
@@ -471,18 +370,13 @@ export function Constructor({
             <p className="panel-sub">Обери готовий шаблон або впиши власні слова — справа одразу видно результат.</p>
 
             <div className="preset-strip">
-              {INVITE_PRESETS.map((p) => (
+              {createInvitePresets().map((p) => (
                 <button
                   key={p.id}
                   type="button"
                   className="preset-chip"
                   onClick={() => {
-                    onChange({
-                      ...invite,
-                      ...p.patch,
-                      stages: p.patch.stages ?? invite.stages,
-                      ticket: { ...invite.ticket, ...(p.patch.ticket || {}) },
-                    });
+                    update(p.patch);
                     onToast(`Застосовано шаблон «${p.label}»`);
                   }}
                 >
@@ -568,7 +462,9 @@ export function Constructor({
                 <button
                   type="button"
                   className={`switch ${invite.dodgingNo ? 'on' : ''}`}
-                  aria-label="Перемкнути кнопку що тікає"
+                  role="switch"
+                  aria-checked={invite.dodgingNo}
+                  aria-label="Кнопка «Ні» тікає"
                   onClick={() => update({ dodgingNo: !invite.dodgingNo })}
                 >
                   <span className="switch-knob" />
@@ -599,19 +495,18 @@ export function Constructor({
         {studioStep === 1 && (
           <div className="panel-card" key="step-1">
             <h2 className="panel-title">Налаштуй екран запрошення</h2>
-            <p className="panel-sub">Обирай анімацію або додай своє фото, голосове чи відео-кружок.</p>
+            <p className="panel-sub">
+              {canUpload
+                ? 'Обирай анімацію або додай своє фото, голосове чи відео-кружок.'
+                : 'Обирай ілюстрацію або програвач із мелодією.'}
+            </p>
 
             <div className="segmented">
-              {(
-                [
-                  { id: 'image', label: 'Зображення', icon: <ImageIcon size={16} /> },
-                  { id: 'voice', label: 'Голосове', icon: <Mic size={16} /> },
-                  { id: 'circle', label: 'Кружок', icon: <Video size={16} /> },
-                ] as Array<{ id: MediaType; label: string; icon: React.ReactNode }>
-              ).map((tab) => (
+              {MEDIA_TABS.filter((tab) => canUpload || tab.id !== 'circle').map((tab) => (
                 <button
                   key={tab.id}
                   type="button"
+                  disabled={recording}
                   className={`seg-btn ${invite.media.type === tab.id ? 'active' : ''}`}
                   onClick={() => {
                     updateMedia({ type: tab.id, url: invite.media.type === tab.id ? invite.media.url : undefined });
@@ -642,32 +537,34 @@ export function Constructor({
                   ))}
                 </div>
 
-                <div className="upload-zone">
-                  <Upload size={22} color="var(--accent)" />
-                  <div style={{ fontWeight: 800, fontSize: '0.9rem' }}>
-                    Або завантаж своє спільне фото
+                {canUpload && (
+                  <div className="upload-zone">
+                    <Upload size={22} color="var(--accent)" />
+                    <div style={{ fontWeight: 800, fontSize: '0.9rem' }}>
+                      Або завантаж своє спільне фото
+                    </div>
+                    <div className="upload-actions">
+                      <label className="btn btn-primary btn-sm" style={{ cursor: 'pointer' }}>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          hidden
+                          onChange={handleFile('image')}
+                        />
+                        {uploading ? 'Обробка...' : 'Обрати фото'}
+                      </label>
+                      {invite.media.url && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => updateMedia({ url: undefined })}
+                        >
+                          Прибрати фото
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <div className="upload-actions">
-                    <label className="btn btn-primary btn-sm" style={{ cursor: 'pointer' }}>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        hidden
-                        onChange={handlePhotoUpload}
-                      />
-                      {uploading ? 'Обробка...' : 'Обрати фото'}
-                    </label>
-                    {invite.media.url && (
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => updateMedia({ url: undefined })}
-                      >
-                        Прибрати фото
-                      </button>
-                    )}
-                  </div>
-                </div>
+                )}
               </div>
             )}
 
@@ -708,67 +605,89 @@ export function Constructor({
                   </label>
                 )}
 
-                <div className="upload-zone">
-                  {recordingAudio ? (
-                    <>
-                      <span className="rec-badge">
-                        <span className="rec-dot" />
-                        Запис… {formatDuration(audioRecSec)}
-                      </span>
-                      <button type="button" className="btn btn-dark btn-sm" onClick={stopAudioRecording}>
-                        <Square size={14} fill="currentColor" />
-                        Зупинити й зберегти
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <Mic size={22} color="var(--accent)" />
-                      <div style={{ fontWeight: 800, fontSize: '0.9rem' }}>
-                        {invite.media.url
-                          ? 'Голосове додано! Можеш перезаписати або замінити'
-                          : 'Запиши голосове прямо тут або завантаж аудіо'}
-                      </div>
-                      <div className="upload-actions">
-                        <button type="button" className="btn btn-primary btn-sm" onClick={startAudioRecording}>
-                          <Mic size={15} />
-                          Записати
+                {canUpload && (
+                  <div className="upload-zone">
+                    {recording ? (
+                      <>
+                        <span className="rec-badge">
+                          <span className="rec-dot" />
+                          Запис… {formatDuration(recSec)}
+                        </span>
+                        <button type="button" className="btn btn-dark btn-sm" onClick={stopRecording}>
+                          <Square size={14} fill="currentColor" />
+                          Зупинити й зберегти
                         </button>
-                        <label className="btn btn-secondary btn-sm" style={{ cursor: 'pointer' }}>
-                          <input
-                            type="file"
-                            accept="audio/*"
-                            hidden
-                            onChange={handleAudioUpload}
-                          />
-                          <Upload size={15} />
-                          {uploading ? 'Завантаження...' : 'Файл'}
-                        </label>
-                        {invite.media.url && (
+                      </>
+                    ) : (
+                      <>
+                        <Mic size={22} color="var(--accent)" />
+                        <div style={{ fontWeight: 800, fontSize: '0.9rem' }}>
+                          {invite.media.url
+                            ? 'Голосове додано! Можеш перезаписати або замінити'
+                            : 'Запиши голосове прямо тут або завантаж аудіо'}
+                        </div>
+                        <div className="upload-actions">
                           <button
                             type="button"
-                            className="btn btn-ghost btn-sm"
-                            onClick={() => updateMedia({ url: undefined })}
+                            className="btn btn-primary btn-sm"
+                            onClick={() => startRecording('voice')}
                           >
-                            Очистити
+                            <Mic size={15} />
+                            Записати
                           </button>
-                        )}
-                      </div>
-                    </>
-                  )}
-                </div>
+                          <label className="btn btn-secondary btn-sm" style={{ cursor: 'pointer' }}>
+                            <input
+                              type="file"
+                              accept="audio/*"
+                              hidden
+                              onChange={handleFile('voice')}
+                            />
+                            <Upload size={15} />
+                            {uploading ? 'Завантаження...' : 'Файл'}
+                          </label>
+                          {invite.media.url && (
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              onClick={() => updateMedia({ url: undefined })}
+                            >
+                              Очистити
+                            </button>
+                          )}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {!canUpload && (
+              <div className="info-banner" style={{ marginTop: 14 }}>
+                Сайт працює без сервера, тому своє голосове чи відео додати не можна. Своє фото можна
+                додати в боті: на кроці 4 надішли йому пряме <code>https://</code> посилання на фото.
               </div>
             )}
 
             {invite.media.type === 'circle' && (
               <div className="upload-zone">
-                {recordingVideo ? (
+                {recording ? (
                   <>
-                    <video ref={videoPreviewRef} muted playsInline className="video-rec-preview" />
+                    <video
+                      ref={(el) => {
+                        const stream = recorderRef.current?.stream;
+                        if (el && stream && el.srcObject !== stream) el.srcObject = stream;
+                      }}
+                      autoPlay
+                      muted
+                      playsInline
+                      className="video-rec-preview"
+                    />
                     <span className="rec-badge">
                       <span className="rec-dot" />
-                      Кружок… {formatDuration(videoRecSec)} / 1:00
+                      Кружок… {formatDuration(recSec)} / {formatDuration(MAX_CIRCLE_SEC)}
                     </span>
-                    <button type="button" className="btn btn-dark btn-sm" onClick={stopVideoRecording}>
+                    <button type="button" className="btn btn-dark btn-sm" onClick={stopRecording}>
                       <Square size={14} fill="currentColor" />
                       Зупинити й зберегти
                     </button>
@@ -778,11 +697,15 @@ export function Constructor({
                     <Video size={24} color="var(--accent)" />
                     <div style={{ fontWeight: 800, fontSize: '0.9rem' }}>
                       {invite.media.url
-                        ? 'Відео-кружок додано! Перевір у превʼю справа'
+                        ? 'Відео-кружок додано! Перевір у превʼю'
                         : 'Запиши відео-кружок з камери або завантаж MP4 / WebM'}
                     </div>
                     <div className="upload-actions">
-                      <button type="button" className="btn btn-primary btn-sm" onClick={startVideoRecording}>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={() => startRecording('circle')}
+                      >
                         <Video size={15} />
                         Записати кружок
                       </button>
@@ -791,7 +714,7 @@ export function Constructor({
                           type="file"
                           accept="video/*"
                           hidden
-                          onChange={handleVideoUpload}
+                          onChange={handleFile('circle')}
                         />
                         <Upload size={15} />
                         {uploading ? 'Завантаження...' : 'Завантажити відео'}
@@ -817,7 +740,7 @@ export function Constructor({
         {studioStep === 2 && (
           <div className="panel-card" key="step-2">
             <h2 className="panel-title">Запропонуй план ідеального побачення</h2>
-            <p className="panel-sub">Кожен етап — це інтерактивна картка вибору. Відповіді прийдуть тобі в Telegram.</p>
+            <p className="panel-sub">Кожен етап — це картка вибору. Усе обране потрапить на квиток і у відповідь тобі.</p>
 
             {invite.stages.map((stage, sIdx) => (
               <div className="stage-card" key={stage.id}>
@@ -922,8 +845,10 @@ export function Constructor({
         {/* STEP 3: TICKET & NOTIFICATIONS */}
         {studioStep === 3 && (
           <div className="panel-card" key="step-3">
-            <h2 className="panel-title">Фінальний квиток і сповіщення</h2>
-            <p className="panel-sub">Саме цей квиток красиво «видрукується» після того, як вона натисне «Звісно».</p>
+            <h2 className="panel-title">Фінальний квиток і відповідь</h2>
+            <p className="panel-sub">
+              Саме цей квиток красиво «видрукується» після «{invite.questionYesLabel || 'Звісно'}».
+            </p>
 
             <div className="form-grid">
               <div className="form-row-2">
@@ -951,6 +876,7 @@ export function Constructor({
                   <input
                     type="date"
                     className="input"
+                    min={futureDateIso(0)}
                     value={invite.ticket.date}
                     onChange={(e) => updateTicket({ date: e.target.value })}
                   />
@@ -1006,25 +932,42 @@ export function Constructor({
                 />
               </label>
 
-              <label className="field">
-                <span className="field-label">
-                  <span>Твій Telegram Chat ID для сповіщень</span>
-                  <span style={{ fontWeight: 600, opacity: 0.75 }}>(дізнатись у бота командою /start)</span>
-                </span>
-                <input
-                  className="input"
-                  placeholder="Наприклад: 123456789"
-                  value={creatorChatId}
-                  onChange={(e) => setCreatorChatId(e.target.value)}
-                />
-              </label>
-
-              {!serverConfig.persistent && (
-                <div className="info-banner">
-                  Зараз активний статичний режим (наприклад, GitHub Pages). Тексти, етапи, тема й квиток
-                  зберігаються прямо в посиланні. Для завантаження фото/голосових/кружків і миттєвих сповіщень у
-                  Telegram — задеплой на Cloudflare Workers (інструкція в <code>README.md</code>).
-                </div>
+              {serverConfig.persistent ? (
+                <label className="field">
+                  <span className="field-label">
+                    <span>Твій Telegram Chat ID для сповіщень</span>
+                    <span style={{ fontWeight: 600, opacity: 0.75 }}>(дізнатись у бота командою /start)</span>
+                  </span>
+                  <input
+                    className="input"
+                    placeholder="Наприклад: 123456789"
+                    value={creatorChatId}
+                    onChange={(e) => setCreatorChatId(e.target.value)}
+                  />
+                </label>
+              ) : (
+                <>
+                  <label className="field">
+                    <span className="field-label">Твій username у Telegram</span>
+                    <input
+                      className="input"
+                      placeholder="username"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      value={invite.senderUsername || ''}
+                      onChange={(e) =>
+                        update({
+                          senderUsername: e.target.value.replace(/^.*t\.me\//i, '').replace(/\W/g, ''),
+                        })
+                      }
+                    />
+                  </label>
+                  <div className="info-banner">
+                    На квитку буде кнопка відповіді: вона відкриє чат із тобою, де вибір уже вписаний у
+                    повідомлення, лишиться його надіслати. Без username людина обиратиме чат сама.
+                  </div>
+                </>
               )}
 
               <button
@@ -1159,13 +1102,6 @@ export function Constructor({
               </button>
             </div>
 
-            {publishedMeta.isStatic && invite.media.url && (
-              <div className="info-banner" style={{ marginTop: 10 }}>
-                У статичному режимі власне фото/аудіо/кружок видно лише в цьому браузері. Щоб передавати
-                медіа за посиланням — задеплой Cloudflare Worker (усе безкоштовно).
-              </div>
-            )}
-
             <div className="viewer-btn-row" style={{ marginTop: 16 }}>
               <button
                 type="button"
@@ -1183,14 +1119,7 @@ export function Constructor({
               <button
                 type="button"
                 className="btn btn-dark"
-                onClick={() => {
-                  const target = publishedMeta;
-                  setPublishedMeta(null);
-                  if (!target.isStatic && target.id) {
-                    window.history.pushState({}, '', `/i/${target.id}`);
-                  }
-                  onOpenViewer(target.invite);
-                }}
+                onClick={() => onOpenViewer(publishedMeta.invite)}
               >
                 Відкрити
               </button>

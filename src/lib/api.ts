@@ -4,15 +4,21 @@ import type {
   SavedInviteMeta,
   ServerConfig,
 } from '../types/invite';
-import { decodeInvitePayloadAsync, encodeInviteCompactAsync } from './codec';
+import {
+  decodeInvitePayloadAsync,
+  encodeInviteCompactAsync,
+  fromCompact,
+  toCompact,
+} from './codec';
 import { makeId } from './id';
-import { getTgInitData, getTgUser } from './telegram';
+import { getStartParam, getTgInitData, getTgUser } from './telegram';
 
 const SAVED_KEY = 'tg_date_invite_saved_v1';
-const LOCAL_INVITES_KEY = 'tg_date_invite_store_v1';
-const LOCAL_RESPONSES_KEY = 'tg_date_invite_responses_v1';
 
-const STATIC_CONFIG: ServerConfig = {
+/** Збірка для GitHub Pages (`--base=./`) живе без сервера, тож до /api там не звертаємось */
+const HAS_API = import.meta.env.BASE_URL === '/';
+
+export const STATIC_CONFIG: ServerConfig = {
   mode: 'static',
   persistent: false,
   botUsername: '',
@@ -21,75 +27,27 @@ const STATIC_CONFIG: ServerConfig = {
 };
 
 export async function fetchServerConfig(): Promise<ServerConfig> {
+  if (!HAS_API) return STATIC_CONFIG;
   try {
     const res = await fetch('/api/config', { cache: 'no-store' });
-    if (!res.ok) return STATIC_CONFIG;
-    const data = (await res.json()) as ServerConfig;
-    if (!data || typeof data.mode !== 'string') return STATIC_CONFIG;
-    return data;
+    const data = res.ok ? ((await res.json()) as ServerConfig | null) : null;
+    return typeof data?.mode === 'string' ? data : STATIC_CONFIG;
   } catch {
     return STATIC_CONFIG;
   }
 }
 
-export async function uploadMediaFile(
-  blob: Blob,
-  contentType: string,
-  config: ServerConfig,
-): Promise<{ url: string; remote: boolean }> {
-  if (config.persistent) {
-    try {
-      const res = await fetch('/api/media', {
-        method: 'POST',
-        headers: { 'Content-Type': contentType || 'application/octet-stream' },
-        body: blob,
-      });
-      if (res.ok) {
-        const data = (await res.json()) as { url: string };
-        return { url: data.url, remote: true };
-      }
-    } catch {
-      // Fall back to Data URL for preview
-    }
-  }
-  const dataUrl = await new Promise<string>((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => resolve(String(r.result));
-    r.onerror = reject;
-    r.readAsDataURL(blob);
-  });
-  return { url: dataUrl, remote: false };
+/** Повертає адресу файлу на сервері або кидає помилку. Content-Type браузер бере з blob.type */
+export async function uploadMediaFile(blob: Blob): Promise<string> {
+  const res = await fetch('/api/media', { method: 'POST', body: blob });
+  if (!res.ok) throw new Error(`Upload failed: ${res.status}`);
+  return ((await res.json()) as { url: string }).url;
 }
 
-async function buildShareUrls(
-  id: string,
-  invite: InviteConfig,
-  botUsername: string,
-  shortName: string,
-  isStatic: boolean,
-): Promise<{ shareUrl: string; tgUrl?: string }> {
-  const cleanPath = window.location.pathname.replace(/\/index\.html$/, '').replace(/\/$/, '');
-  const originBase = `${window.location.origin}${cleanPath}`;
-  if (isStatic) {
-    const encoded = await encodeInviteCompactAsync(invite);
-    // Використовуємо ?d= (query param), бо Telegram web_app перезаписує #hash своїм #tgWebAppData=...
-    const shareUrl = `${originBase}/?d=${encoded}`;
-    const tgUrl =
-      botUsername && encoded.length <= 512
-        ? shortName
-          ? `https://t.me/${botUsername}/${shortName}?startapp=${encoded}`
-          : `https://t.me/${botUsername}?startapp=${encoded}`
-        : undefined;
-    return { shareUrl, tgUrl };
-  }
-  const shareUrl = `${originBase}/i/${id}`;
-  if (botUsername) {
-    const tgUrl = shortName
-      ? `https://t.me/${botUsername}/${shortName}?startapp=${id}`
-      : `https://t.me/${botUsername}?startapp=${id}`;
-    return { shareUrl, tgUrl };
-  }
-  return { shareUrl };
+function buildTgUrl(botUsername: string, shortName: string, startParam: string): string | undefined {
+  // Telegram обмежує startapp 512 символами
+  if (!botUsername || startParam.length > 512) return undefined;
+  return `https://t.me/${botUsername}${shortName ? `/${shortName}` : ''}?startapp=${startParam}`;
 }
 
 export async function publishInvite(
@@ -97,6 +55,12 @@ export async function publishInvite(
   config: ServerConfig,
   creatorChatId?: string,
 ): Promise<SavedInviteMeta> {
+  const common = {
+    title: invite.ticket.title || invite.title,
+    recipientName: invite.recipientName,
+    createdAt: new Date().toISOString(),
+  };
+
   if (config.persistent) {
     try {
       const res = await fetch('/api/invites', {
@@ -109,157 +73,95 @@ export async function publishInvite(
         }),
       });
       if (res.ok) {
-        const data = (await res.json()) as {
-          id: string;
-          ownerToken: string;
-          invite: InviteConfig;
-          botUsername?: string;
-          miniAppShortName?: string;
-        };
-        const urls = await buildShareUrls(
-          data.id,
-          data.invite,
-          data.botUsername || config.botUsername,
-          data.miniAppShortName || config.miniAppShortName,
-          false,
-        );
-        const meta: SavedInviteMeta = {
+        const data = (await res.json()) as { id: string; ownerToken: string; invite: InviteConfig };
+        return saveInviteMeta({
+          ...common,
           id: data.id,
           ownerToken: data.ownerToken,
-          title: data.invite.title || data.invite.ticket.title,
-          recipientName: data.invite.recipientName,
-          createdAt: new Date().toISOString(),
-          shareUrl: urls.shareUrl,
-          tgUrl: urls.tgUrl,
+          shareUrl: `${window.location.origin}/i/${data.id}`,
+          tgUrl: buildTgUrl(config.botUsername, config.miniAppShortName, data.id),
           isStatic: false,
           invite: data.invite,
-        };
-        saveInviteMeta(meta);
-        return meta;
-      }
-    } catch {
-      // fallback to static hash below
-    }
-  }
-
-  const id = makeId('inv', 8);
-  const ownerToken = makeId('own', 12);
-  const storedInvite = { ...invite, id };
-  saveLocalInvite(id, storedInvite);
-  const urls = await buildShareUrls(id, storedInvite, config.botUsername, config.miniAppShortName, true);
-  const meta: SavedInviteMeta = {
-    id,
-    ownerToken,
-    title: storedInvite.title || storedInvite.ticket.title,
-    recipientName: storedInvite.recipientName,
-    createdAt: new Date().toISOString(),
-    shareUrl: urls.shareUrl,
-    tgUrl: urls.tgUrl,
-    isStatic: true,
-    invite: storedInvite,
-  };
-  saveInviteMeta(meta);
-  return meta;
-}
-
-export async function loadInviteById(id: string): Promise<InviteConfig | null> {
-  try {
-    const res = await fetch(`/api/invites/${encodeURIComponent(id)}`, { cache: 'no-store' });
-    if (res.ok) {
-      const data = (await res.json()) as { invite: InviteConfig };
-      return data.invite;
-    }
-  } catch {
-    // fallback to local store
-  }
-  const localMap = readJson<Record<string, InviteConfig>>(LOCAL_INVITES_KEY, {});
-  return localMap[id] ?? null;
-}
-
-export async function loadInviteFromQuery(): Promise<InviteConfig | null> {
-  const params = new URLSearchParams(window.location.search);
-  const encoded = params.get('d') || params.get('data');
-  if (!encoded) return null;
-  return decodeInvitePayloadAsync(encoded);
-}
-
-export async function loadInviteFromHash(): Promise<InviteConfig | null> {
-  const hash = window.location.hash || '';
-  const match = hash.match(/data=([A-Za-z0-9_%-]+)/);
-  if (!match) return null;
-  return decodeInvitePayloadAsync(match[1]);
-}
-
-export async function loadInviteFromParam(param: string): Promise<InviteConfig | null> {
-  if (param.startsWith('z') || param.startsWith('j')) {
-    return decodeInvitePayloadAsync(param);
-  }
-  return null;
-}
-
-export async function submitInviteResponse(
-  inviteId: string | undefined,
-  payload: Omit<InviteResponse, 'id' | 'inviteId' | 'receivedAt'>,
-): Promise<{ ok: boolean; notified: boolean }> {
-  const tgUser = getTgUser();
-  const fullPayload = {
-    ...payload,
-    responderName:
-      payload.responderName ||
-      [tgUser?.first_name, tgUser?.last_name].filter(Boolean).join(' ') ||
-      undefined,
-    responderUsername: payload.responderUsername || tgUser?.username || undefined,
-    responderTelegramId: payload.responderTelegramId || tgUser?.id || undefined,
-    initData: getTgInitData(),
-  };
-
-  if (inviteId) {
-    try {
-      const res = await fetch(`/api/invites/${encodeURIComponent(inviteId)}/respond`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(fullPayload),
-      });
-      if (res.ok) {
-        const data = (await res.json()) as { ok: boolean; notified?: boolean };
-        saveLocalResponse(inviteId, {
-          ...fullPayload,
-          id: makeId('r', 8),
-          inviteId,
-          receivedAt: new Date().toISOString(),
         });
-        return { ok: true, notified: Boolean(data.notified) };
       }
     } catch {
-      // fallback to local storage
+      // Сервер недоступний: нижче збираємо посилання, якому він не потрібен
     }
-    saveLocalResponse(inviteId, {
-      ...fullPayload,
-      id: makeId('r', 8),
-      inviteId,
-      receivedAt: new Date().toISOString(),
-    });
   }
-  return { ok: true, notified: false };
+
+  const encoded = await encodeInviteCompactAsync(invite);
+  const base = `${window.location.origin}${window.location.pathname.replace(/\/(index\.html)?$/, '')}`;
+  return saveInviteMeta({
+    ...common,
+    id: makeId('inv', 8),
+    ownerToken: '',
+    // ?d= (query param), бо Telegram web_app перезаписує #hash своїм #tgWebAppData=...
+    shareUrl: `${base}/?d=${encoded}`,
+    tgUrl: buildTgUrl(config.botUsername, config.miniAppShortName, encoded),
+    isStatic: true,
+    // Рівно те, що побачить отримувач
+    invite: fromCompact(toCompact(invite)),
+  });
+}
+
+/** Яке запрошення просить адреса: ?d=…, старе #data=…, /i/<id> або startapp=… */
+export function getInviteRef(): string | null {
+  const params = new URLSearchParams(window.location.search);
+  return (
+    params.get('d') ||
+    params.get('data') ||
+    window.location.hash.match(/[#&]data=([A-Za-z0-9_%-]+)/)?.[1] ||
+    window.location.pathname.match(/\/i\/([A-Za-z0-9_-]+)/)?.[1] ||
+    getStartParam()
+  );
+}
+
+export async function loadInvite(ref: string): Promise<InviteConfig | null> {
+  const inline = await decodeInvitePayloadAsync(ref);
+  if (inline || !HAS_API) return inline;
+  try {
+    const res = await fetch(`/api/invites/${encodeURIComponent(ref)}`, { cache: 'no-store' });
+    return res.ok ? ((await res.json()) as { invite: InviteConfig }).invite : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 'manual' — до сервера відповідь не дійшла, її треба надіслати повідомленням */
+export async function submitInviteResponse(
+  inviteId: string,
+  payload: Pick<InviteResponse, 'accepted' | 'choices' | 'dodgeCount' | 'note'>,
+): Promise<'notified' | 'sent' | 'manual'> {
+  const tgUser = getTgUser();
+  try {
+    const res = await fetch(`/api/invites/${encodeURIComponent(inviteId)}/respond`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...payload,
+        responderName: [tgUser?.first_name, tgUser?.last_name].filter(Boolean).join(' ') || undefined,
+        responderUsername: tgUser?.username,
+        initData: getTgInitData(),
+      }),
+    });
+    if (!res.ok) return 'manual';
+    return ((await res.json()) as { notified?: boolean }).notified ? 'notified' : 'sent';
+  } catch {
+    return 'manual';
+  }
 }
 
 export async function fetchInviteResponses(meta: SavedInviteMeta): Promise<InviteResponse[]> {
-  if (!meta.isStatic) {
-    try {
-      const res = await fetch(
-        `/api/invites/${encodeURIComponent(meta.id)}/responses?ownerToken=${encodeURIComponent(meta.ownerToken)}`,
-        { cache: 'no-store' },
-      );
-      if (res.ok) {
-        const data = (await res.json()) as { responses: InviteResponse[] };
-        return data.responses || [];
-      }
-    } catch {
-      // fallback to local
-    }
+  if (meta.isStatic) return [];
+  try {
+    const res = await fetch(
+      `/api/invites/${encodeURIComponent(meta.id)}/responses?ownerToken=${encodeURIComponent(meta.ownerToken)}`,
+      { cache: 'no-store' },
+    );
+    return res.ok ? (((await res.json()) as { responses?: InviteResponse[] }).responses ?? []) : [];
+  } catch {
+    return [];
   }
-  const map = readJson<Record<string, InviteResponse[]>>(LOCAL_RESPONSES_KEY, {});
-  return map[meta.id] ?? [];
 }
 
 export async function deleteSavedInvite(meta: SavedInviteMeta): Promise<void> {
@@ -278,46 +180,19 @@ export async function deleteSavedInvite(meta: SavedInviteMeta): Promise<void> {
 }
 
 export function getSavedInvites(): SavedInviteMeta[] {
-  return readJson<SavedInviteMeta[]>(SAVED_KEY, []);
-}
-
-function saveInviteMeta(meta: SavedInviteMeta): void {
   try {
-    const list = getSavedInvites().filter((i) => i.id !== meta.id);
-    list.unshift(meta);
-    localStorage.setItem(SAVED_KEY, JSON.stringify(list.slice(0, 30)));
+    return JSON.parse(localStorage.getItem(SAVED_KEY) || '[]') as SavedInviteMeta[];
   } catch {
-    // Не блокуємо створення посилання, якщо localStorage заповнений (наприклад, велике фото)
+    return [];
   }
 }
 
-function saveLocalInvite(id: string, invite: InviteConfig): void {
-  const map = readJson<Record<string, InviteConfig>>(LOCAL_INVITES_KEY, {});
-  map[id] = invite;
+function saveInviteMeta(meta: SavedInviteMeta): SavedInviteMeta {
   try {
-    localStorage.setItem(LOCAL_INVITES_KEY, JSON.stringify(map));
+    const list = [meta, ...getSavedInvites()].slice(0, 30);
+    localStorage.setItem(SAVED_KEY, JSON.stringify(list));
   } catch {
-    // ignore quota exceeded
+    // Не блокуємо створення посилання, якщо localStorage заповнений або вимкнений
   }
-}
-
-function saveLocalResponse(inviteId: string, resp: InviteResponse): void {
-  const map = readJson<Record<string, InviteResponse[]>>(LOCAL_RESPONSES_KEY, {});
-  const list = map[inviteId] ?? [];
-  list.unshift(resp);
-  map[inviteId] = list.slice(0, 20);
-  try {
-    localStorage.setItem(LOCAL_RESPONSES_KEY, JSON.stringify(map));
-  } catch {
-    // ignore
-  }
-}
-
-function readJson<T>(key: string, fallback: T): T {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw ? (JSON.parse(raw) as T) : fallback;
-  } catch {
-    return fallback;
-  }
+  return meta;
 }

@@ -4,34 +4,31 @@ import type { InviteConfig, SavedInviteMeta, ServerConfig } from './types/invite
 import { createDefaultInvite } from './lib/defaults';
 import {
   fetchServerConfig,
+  getInviteRef,
   getSavedInvites,
-  loadInviteById,
-  loadInviteFromHash,
-  loadInviteFromParam,
-  loadInviteFromQuery,
+  loadInvite,
+  STATIC_CONFIG,
 } from './lib/api';
-import { getStartParam, initTelegramApp } from './lib/telegram';
+import { getSenderUsername, getTgUser, initTelegramApp } from './lib/telegram';
 import { Constructor } from './components/Constructor';
 import { InviteViewer } from './components/InviteViewer';
 import { MyInvites } from './components/MyInvites';
 
 type RouteMode = 'create' | 'my' | 'view';
 
-const DEFAULT_SERVER_CONFIG: ServerConfig = {
-  mode: 'static',
-  persistent: false,
-  botUsername: '',
-  miniAppShortName: '',
-  notificationsEnabled: false,
-};
-
 export function App() {
-  const [route, setRoute] = useState<RouteMode>('create');
-  const [draft, setDraft] = useState<InviteConfig>(() => createDefaultInvite());
+  // Рахуємо до першого показу, щоб замість запрошення не блимав конструктор
+  const [inviteRef] = useState(getInviteRef);
+  const [route, setRoute] = useState<RouteMode>(inviteRef ? 'view' : 'create');
+  const [draft, setDraft] = useState<InviteConfig>(() => ({
+    ...createDefaultInvite(),
+    senderName: getTgUser()?.first_name ?? '',
+    senderUsername: getSenderUsername(),
+  }));
   const [viewingInvite, setViewingInvite] = useState<InviteConfig | null>(null);
-  const [loadingInvite, setLoadingInvite] = useState(false);
-  const [serverConfig, setServerConfig] = useState<ServerConfig>(DEFAULT_SERVER_CONFIG);
-  const [savedList, setSavedList] = useState<SavedInviteMeta[]>(() => getSavedInvites());
+  const [loadingInvite, setLoadingInvite] = useState(Boolean(inviteRef));
+  const [serverConfig, setServerConfig] = useState<ServerConfig>(STATIC_CONFIG);
+  const [savedList, setSavedList] = useState<SavedInviteMeta[]>(getSavedInvites);
   const [toast, setToast] = useState<string | null>(null);
 
   const showToast = (msg: string) => {
@@ -42,82 +39,58 @@ export function App() {
   useEffect(() => {
     initTelegramApp();
     void fetchServerConfig().then(setServerConfig);
-
-    void (async () => {
-      // 1. ?d=... (query param — Telegram Web / web_app НЕ перезаписує його!)
-      const fromQuery = await loadInviteFromQuery();
-      if (fromQuery) {
-        setViewingInvite(fromQuery);
-        setRoute('view');
-        return;
-      }
-
-      // 2. #data=... (старий формат посилань)
-      const fromHash = await loadInviteFromHash();
-      if (fromHash) {
-        setViewingInvite(fromHash);
-        setRoute('view');
-        return;
-      }
-
-      // 3. /i/<id> or Telegram startapp=<id|z...|j...>
-      const pathMatch = window.location.pathname.match(/\/i\/([a-zA-Z0-9_-]+)/);
-      const targetId = pathMatch?.[1] || getStartParam();
-      if (!targetId) return;
-
-      setLoadingInvite(true);
-      setRoute('view');
-
-      const inlineInvite = await loadInviteFromParam(targetId);
-      if (inlineInvite) {
-        setViewingInvite(inlineInvite);
-        setLoadingInvite(false);
-        return;
-      }
-
-      const loaded = await loadInviteById(targetId);
-      if (loaded) {
-        setViewingInvite(loaded);
-      } else {
-        showToast('Запрошення не знайдено або було видалено');
-        setRoute('create');
-      }
+    if (!inviteRef) return;
+    void loadInvite(inviteRef).then((invite) => {
+      setViewingInvite(invite);
       setLoadingInvite(false);
-    })();
-  }, []);
+    });
+  }, [inviteRef]);
+
+  // Власний перегляд іде без id: інакше автор сам собі надіслав би відповідь «ТАК»
+  const openPreview = (invite: InviteConfig) => {
+    setViewingInvite({ ...invite, id: undefined });
+    setRoute('view');
+  };
+
+  const backToCreator = () => {
+    setRoute('create');
+    window.history.replaceState({}, '', window.location.pathname.replace(/\/i\/.*$/, '/'));
+  };
 
   if (route === 'view') {
-    if (loadingInvite) {
-      return (
-        <div
-          className="viewer-fullscreen"
-          style={{ alignItems: 'center', justifyContent: 'center', color: 'var(--accent-strong)' }}
-        >
-          <Heart size={42} fill="currentColor" style={{ animation: 'heartBeat 1.2s infinite' }} />
-          <p style={{ fontWeight: 800, marginTop: 12 }}>Відкриваю запрошення…</p>
-        </div>
-      );
-    }
     if (viewingInvite) {
-      return (
-        <InviteViewer
-          invite={viewingInvite}
-          onBackToCreator={() => {
-            setRoute('create');
-            const cleanUrl = window.location.pathname.startsWith('/i/')
-              ? '/'
-              : window.location.pathname;
-            if (
-              window.location.pathname.startsWith('/i/') ||
-              window.location.search.includes('d=') ||
-              window.location.hash.includes('data=')
-            ) {
-              window.history.replaceState({}, '', cleanUrl);
-            }
-          }}
-        />
-      );
+      return <InviteViewer invite={viewingInvite} onBackToCreator={backToCreator} />;
     }
+    return (
+      <div
+        className="viewer-fullscreen"
+        style={{
+          alignItems: 'center',
+          justifyContent: 'center',
+          textAlign: 'center',
+          padding: 24,
+          color: 'var(--accent-strong)',
+        }}
+      >
+        {loadingInvite ? (
+          <>
+            <Heart size={42} fill="currentColor" style={{ animation: 'heartBeat 1.2s infinite' }} />
+            <p style={{ fontWeight: 800, marginTop: 12 }}>Відкриваю запрошення…</p>
+          </>
+        ) : (
+          <>
+            <div style={{ fontSize: '3rem' }}>💔</div>
+            <p style={{ fontWeight: 800, margin: '12px 0 20px', maxWidth: 360 }}>
+              Не вдалося відкрити запрошення. Можливо, посилання скопійоване не повністю, запрошення
+              видалене або браузер застарів: онови його чи відкрий посилання на іншому пристрої.
+            </p>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={backToCreator}>
+              Створити своє запрошення
+            </button>
+          </>
+        )}
+      </div>
+    );
   }
 
   return (
@@ -157,13 +130,7 @@ export function App() {
 
         <div className="status-chip" title="Режим збереження запрошень">
           <span className={`status-dot ${serverConfig.persistent ? '' : 'static'}`} />
-          <span>
-            {serverConfig.mode === 'worker'
-              ? 'Cloudflare + TG Bot'
-              : serverConfig.mode === 'local'
-                ? 'Локальний режим'
-                : 'Статичний режим'}
-          </span>
+          <span>{serverConfig.persistent ? 'Cloudflare + TG Bot' : 'Статичний режим'}</span>
         </div>
       </header>
 
@@ -174,10 +141,7 @@ export function App() {
             onChange={setDraft}
             serverConfig={serverConfig}
             onPublished={() => setSavedList(getSavedInvites())}
-            onOpenViewer={(inv) => {
-              setViewingInvite(inv);
-              setRoute('view');
-            }}
+            onOpenViewer={openPreview}
             onToast={showToast}
           />
         )}
@@ -185,12 +149,8 @@ export function App() {
         {route === 'my' && (
           <MyInvites
             items={savedList}
-            serverConfig={serverConfig}
             onRefreshList={() => setSavedList(getSavedInvites())}
-            onOpenViewer={(inv) => {
-              setViewingInvite(inv);
-              setRoute('view');
-            }}
+            onOpenViewer={openPreview}
             onCreateNew={() => setRoute('create')}
             onToast={showToast}
           />
@@ -201,4 +161,3 @@ export function App() {
     </div>
   );
 }
-export default App;

@@ -1,7 +1,8 @@
 import type { Env, VerifiedTgUser } from './types';
 
-export function escapeHtml(raw: string): string {
-  return raw
+/** Приймає будь-що: поля запрошення й відповіді приходять ззовні без перевірки типів */
+export function escapeHtml(raw: unknown): string {
+  return String(raw ?? '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -132,11 +133,11 @@ export async function handleTelegramWebhook(
   const origin = new URL(request.url).origin;
   const text = (msg.text || '').trim();
   const chatId = msg.chat.id;
-  const name = escapeHtml(msg.from?.first_name || 'привіт');
+  const name = msg.from?.first_name ? `, ${escapeHtml(msg.from.first_name)}` : '';
 
   if (text.startsWith('/start') || text.startsWith('/new') || text.startsWith('/help')) {
     const reply = [
-      `💌 <b>Привіт, ${name}!</b>`,
+      `💌 <b>Привіт${name}!</b>`,
       '',
       `Це конструктор інтерактивних запрошень на побачення прямо в Telegram Web і на телефоні.`,
       '',

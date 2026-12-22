@@ -1,5 +1,0 @@
-{
-  "rewrites": [
-    { "source": "/i/(.*)", "destination": "/index.html" }
-  ]
-}

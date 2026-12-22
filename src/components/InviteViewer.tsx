@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import {
   ArrowLeft,
   ArrowUp,
@@ -9,7 +9,7 @@ import {
   Heart,
   MapPin,
   RotateCcw,
-  Share2,
+  Send,
   Sparkles,
 } from 'lucide-react';
 import type { InviteConfig, StageChoice } from '../types/invite';
@@ -77,11 +77,13 @@ export function InviteViewer({
   const [responseStatus, setResponseStatus] = useState<'idle' | 'sending' | 'sent' | 'notified' | 'manual'>('idle');
   const [guestNote, setGuestNote] = useState('');
   const sentOnceRef = useRef(false);
+  const advanceTimerRef = useRef<number | undefined>(undefined);
   const lastJumpSeqRef = useRef<number>(-1);
 
   const burstSeq = useRef(0);
-  const tgUser = useMemo(() => (previewMode ? null : getTgUser()), [previewMode]);
-  const recipientDisplay = invite.recipientName || tgUser?.first_name || '';
+  const recipient = invite.recipientName || (previewMode ? '' : getTgUser()?.first_name);
+  // Двокрапка, як на подарунковій бірці: імʼя вписують і як «Оля», і як «Олі»
+  const forWhom = recipient && `Для: ${recipient}`;
 
   const goStep = (next: ViewerStep) => {
     setStep(next);
@@ -115,30 +117,30 @@ export function InviteViewer({
     setDodgePos({ x: Math.round(slot.x * scale), y: slot.y });
   };
 
-  const goTicket = async (finalChoicesMap: Record<string, StageChoice>) => {
-    const orderedChoices = invite.stages
-      .map((s) => finalChoicesMap[s.id])
-      .filter((c): c is StageChoice => Boolean(c));
+  const inStageOrder = (map: Record<string, StageChoice>) =>
+    invite.stages.map((s) => map[s.id]).filter(Boolean);
 
+  /** Повертає true, якщо відповідь дійшла до сервера */
+  const sendResponse = async (finalChoices: StageChoice[]) => {
+    if (previewMode || !invite.id) return false;
+    setResponseStatus('sending');
+    const status = await submitInviteResponse(invite.id, {
+      accepted: true,
+      choices: finalChoices,
+      dodgeCount,
+      note: guestNote.trim() || undefined,
+    });
+    setResponseStatus(status);
+    return status !== 'manual';
+  };
+
+  const goTicket = (finalChoicesMap: Record<string, StageChoice>) => {
     goStep('ticket');
     setPrintKey((k) => k + 1);
     hapticSuccess();
-
-    if (!previewMode && !sentOnceRef.current) {
-      sentOnceRef.current = true;
-      if (!invite.id) {
-        setResponseStatus('manual');
-        return;
-      }
-      setResponseStatus('sending');
-      const res = await submitInviteResponse(invite.id, {
-        accepted: true,
-        choices: orderedChoices,
-        dodgeCount,
-        note: guestNote.trim() || undefined,
-      });
-      setResponseStatus(res.notified ? 'notified' : 'sent');
-    }
+    if (sentOnceRef.current) return;
+    sentOnceRef.current = true;
+    void sendResponse(inStageOrder(finalChoicesMap));
   };
 
   const handleStageSelect = (stageId: string, stageTitle: string, optionId: string, emoji: string, label: string) => {
@@ -149,12 +151,14 @@ export function InviteViewer({
     };
     setChoices(updated);
 
-    window.setTimeout(() => {
+    // Один таймер на всі натискання: подвійний тап інакше перескакував би через етап
+    window.clearTimeout(advanceTimerRef.current);
+    advanceTimerRef.current = window.setTimeout(() => {
       if (stageIndex < invite.stages.length - 1) {
-        setStageIndex((idx) => idx + 1);
+        setStageIndex(stageIndex + 1);
       } else {
         triggerBurst();
-        void goTicket(updated);
+        goTicket(updated);
       }
     }, 260);
   };
@@ -169,9 +173,32 @@ export function InviteViewer({
     setResponseStatus('idle');
   };
 
-  const orderedChoices = invite.stages
-    .map((s) => choices[s.id])
-    .filter((c): c is StageChoice => Boolean(c));
+  const orderedChoices = inStageOrder(choices);
+  const { ticket } = invite;
+  const hasDate = /^\d{4}-\d{2}-\d{2}$/.test(ticket.date);
+
+  // Без сервера відповідь їде лише повідомленням, яке людина надсилає сама
+  const needsReply = !invite.id || responseStatus === 'manual';
+  const replyLabel = invite.senderUsername ? 'Відповісти в TG' : 'Надіслати відповідь';
+
+  const handleReply = () => {
+    const when = [formatTicketDate(ticket.date), ticket.time].filter(Boolean).join(', ');
+    const text = [
+      `Я кажу ТАК на «${ticket.title || 'Побачення'}» (${when})! 💖`,
+      orderedChoices.length > 0 &&
+        `Мій вибір: ${orderedChoices.map((c) => `${c.emoji} ${c.label}`).join(', ')}`,
+      dodgeCount > 0 && `Кнопка «Ні» тікала ${dodgeCount}×`,
+      guestNote.trim() && `Коментар: ${guestNote.trim()}`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+    openExternalUrl(
+      invite.senderUsername
+        ? `https://t.me/${invite.senderUsername}?text=${encodeURIComponent(text)}`
+        : // Без ?d= і #hash: у хеші Telegram тримає підписані дані людини, їх пересилати не можна
+          buildTelegramShareUrl(window.location.origin + window.location.pathname, text),
+    );
+  };
 
   const yesScale = Math.min(1.24, 1 + dodgeCount * 0.055);
   const noButtonLabel =
@@ -196,9 +223,7 @@ export function InviteViewer({
         <div className="intro-screen">
           <PixelHeartsBg />
           <div className="intro-content">
-            <span className="intro-badge">
-              {recipientDisplay ? `Для ${recipientDisplay}` : 'Особливе запрошення'}
-            </span>
+            <span className="intro-badge">{forWhom || 'Особливе запрошення'}</span>
             <button
               type="button"
               className="intro-heart-btn"
@@ -262,13 +287,10 @@ export function InviteViewer({
               <div className="viewer-card">
                 <MediaDisplay media={invite.media} compact={previewMode} />
                 <div>
-                  <h2 className="viewer-title">
-                    {recipientDisplay ? `${recipientDisplay}, ` : ''}
-                    {invite.cardPrompt}
-                  </h2>
+                  <h2 className="viewer-title">{invite.cardPrompt}</h2>
                   {invite.senderName && (
                     <p className="viewer-sub" style={{ marginTop: 6 }}>
-                      Від {invite.senderName} 💌
+                      Від: {invite.senderName} 💌
                     </p>
                   )}
                 </div>
@@ -348,7 +370,7 @@ export function InviteViewer({
                         setStageIndex(0);
                         goStep('stages');
                       } else {
-                        void goTicket(choices);
+                        goTicket(choices);
                       }
                     }}
                   >
@@ -366,11 +388,12 @@ export function InviteViewer({
                           1 - dodgeCount * 0.03,
                         )})`,
                       }}
-                      onMouseEnter={() => {
+                      onPointerEnter={(e) => {
                         setHoveringYes(true);
-                        triggerDodge();
+                        // Дотик дає і pointerenter, і click: кнопка тікала б двічі за раз
+                        if (e.pointerType === 'mouse') triggerDodge();
                       }}
-                      onMouseLeave={() => setHoveringYes(false)}
+                      onPointerLeave={() => setHoveringYes(false)}
                       onClick={(e) => {
                         if (invite.dodgingNo) {
                           e.preventDefault();
@@ -439,7 +462,8 @@ export function InviteViewer({
                   type="button"
                   className="back-link"
                   onClick={() => {
-                    if (stageIndex > 0) setStageIndex((i) => i - 1);
+                    window.clearTimeout(advanceTimerRef.current);
+                    if (stageIndex > 0) setStageIndex(stageIndex - 1);
                     else goStep('question');
                   }}
                 >
@@ -468,21 +492,23 @@ export function InviteViewer({
                     <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 4 }}>
                       <Heart size={20} fill="currentColor" />
                     </div>
-                    <div className="ticket-script">{invite.ticket.header || 'твій квиток на'}</div>
-                    <div className="ticket-title">{invite.ticket.title || 'Побачення'}</div>
+                    <div className="ticket-script">{ticket.header || 'твій квиток на'}</div>
+                    <div className="ticket-title">{ticket.title || 'Побачення'}</div>
 
                     <div className="ticket-meta">
                       <div className="ticket-meta-row">
                         <span>📅</span>
-                        <span>{formatTicketDate(invite.ticket.date)}</span>
+                        <span>{formatTicketDate(ticket.date)}</span>
                       </div>
+                      {ticket.time && (
+                        <div className="ticket-meta-row">
+                          <Clock size={16} />
+                          <span>{ticket.time}</span>
+                        </div>
+                      )}
                       <div className="ticket-meta-row">
-                        <Clock size={16} />
-                        <span>{invite.ticket.time || '18:30'}</span>
-                      </div>
-                      <div className="ticket-meta-row">
-                        <span>{invite.ticket.locationEmoji || '📍'}</span>
-                        <span>{invite.ticket.location || 'Секретне місце'}</span>
+                        <span>{ticket.locationEmoji || '📍'}</span>
+                        <span>{ticket.location || 'Секретне місце'}</span>
                       </div>
                     </div>
 
@@ -496,7 +522,7 @@ export function InviteViewer({
                       </div>
                     )}
 
-                    {invite.ticket.note && <div className="ticket-note">{invite.ticket.note}</div>}
+                    {ticket.note && <div className="ticket-note">{ticket.note}</div>}
 
                     <div className="ticket-tear" />
 
@@ -522,7 +548,7 @@ export function InviteViewer({
                       </svg>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.72rem', fontWeight: 900 }}>
                         <span>♥ ♥ ♥</span>
-                        <span>{recipientDisplay || 'ДЛЯ ТЕБЕ'}</span>
+                        <span>{forWhom || 'ДЛЯ ТЕБЕ'}</span>
                         <span>♥ ♥ ♥</span>
                       </div>
                     </div>
@@ -542,9 +568,10 @@ export function InviteViewer({
                       Вибір збережено!
                     </div>
                   )}
-                  {!previewMode && responseStatus === 'manual' && invite.senderUsername && (
+                  {!previewMode && needsReply && (
                     <div className="info-banner" style={{ textAlign: 'center', padding: '8px 12px' }}>
-                      Натисни <b>«Відповісти в TG»</b> нижче, щоб надіслати свій вибір!
+                      Щоб вибір дійшов до мене, натисни <b>«{replyLabel}»</b>
+                      {invite.senderUsername ? '' : ' й обери наш чат'} 💌
                     </div>
                   )}
 
@@ -554,21 +581,17 @@ export function InviteViewer({
                         className="input"
                         style={{ background: 'rgba(255,255,255,0.9)', padding: '9px 12px', fontSize: '0.84rem' }}
                         placeholder="Побажання чи коментар (необов'язково)"
+                        maxLength={400}
                         value={guestNote}
                         onChange={(e) => setGuestNote(e.target.value)}
                       />
-                      {guestNote.trim() && (
+                      {!needsReply && guestNote.trim() && (
                         <button
                           type="button"
                           className="btn btn-dark btn-sm"
+                          disabled={responseStatus === 'sending'}
                           onClick={async () => {
-                            const res = await submitInviteResponse(invite.id, {
-                              accepted: true,
-                              choices: orderedChoices,
-                              dodgeCount,
-                              note: guestNote.trim(),
-                            });
-                            setResponseStatus(res.notified ? 'notified' : 'sent');
+                            if (!(await sendResponse(orderedChoices))) return;
                             setGuestNote('');
                             hapticSuccess();
                           }}
@@ -581,12 +604,23 @@ export function InviteViewer({
 
                   <button
                     type="button"
-                    className="btn btn-primary btn-full"
-                    onClick={() => setCalendarMenu((v) => !v)}
+                    className={`btn btn-full ${needsReply ? 'btn-primary' : 'btn-secondary'}`}
+                    onClick={handleReply}
                   >
-                    <CalendarPlus size={18} />
-                    Додати в календар
+                    <Send size={18} />
+                    {replyLabel}
                   </button>
+
+                  {hasDate && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-full"
+                      onClick={() => setCalendarMenu((v) => !v)}
+                    >
+                      <CalendarPlus size={18} />
+                      Додати в календар
+                    </button>
+                  )}
 
                   {calendarMenu && (
                     <div className="viewer-btn-row" style={{ animation: 'popIn 0.2s ease' }}>
@@ -611,37 +645,17 @@ export function InviteViewer({
                   )}
 
                   <div className="viewer-btn-row">
-                    {invite.ticket.locationUrl && (
+                    {ticket.locationUrl && (
                       <button
                         type="button"
                         className="btn btn-secondary btn-sm"
-                        onClick={() => openExternalUrl(invite.ticket.locationUrl!)}
+                        onClick={() => openExternalUrl(ticket.locationUrl!)}
                       >
                         <MapPin size={15} />
                         Карта
                         <ExternalLink size={13} />
                       </button>
                     )}
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => {
-                        const summary = orderedChoices.map((c) => `${c.emoji} ${c.label}`).join(', ');
-                        const notePart = guestNote.trim() ? `\nКоментар: ${guestNote.trim()}` : '';
-                        const shareText = `Я кажу ТАК на «${invite.ticket.title}» (${formatTicketDate(invite.ticket.date)} о ${invite.ticket.time})${summary ? `! Мій вибір: ${summary}` : ''}${dodgeCount > 0 ? ` (кнопка «Ні» тікала ${dodgeCount}×)` : ''}${notePart} 💖`;
-                        if (invite.senderUsername) {
-                          const cleanUser = invite.senderUsername.replace(/^@/, '');
-                          openExternalUrl(
-                            `https://t.me/${cleanUser}?text=${encodeURIComponent(shareText)}`,
-                          );
-                          return;
-                        }
-                        openExternalUrl(buildTelegramShareUrl(window.location.href, shareText));
-                      }}
-                    >
-                      <Share2 size={15} />
-                      {invite.senderUsername ? 'Відповісти в TG' : 'Поділитися'}
-                    </button>
                     <button type="button" className="btn btn-ghost btn-sm" onClick={handleRestart}>
                       <RotateCcw size={15} />
                       Ще раз

@@ -17,7 +17,7 @@ export interface InviteStage {
 
 export interface InviteMedia {
   type: MediaType;
-  /** URL або Data URL завантаженого файлу (фото / голосове / відео-кружок) */
+  /** URL завантаженого файлу (фото / голосове / відео-кружок) */
   url?: string;
   /** Вбудована ілюстрація, якщо власне фото ще не завантажене */
   preset?: ImagePreset;
@@ -93,7 +93,7 @@ export interface InviteResponse {
 }
 
 export interface ServerConfig {
-  mode: 'worker' | 'local' | 'static';
+  mode: 'worker' | 'static';
   persistent: boolean;
   botUsername: string;
   miniAppShortName: string;

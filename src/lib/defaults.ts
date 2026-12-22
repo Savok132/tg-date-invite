@@ -1,6 +1,6 @@
 import type { InviteConfig, InviteStage } from '../types/invite';
 
-function futureDateIso(daysAhead = 3): string {
+export function futureDateIso(daysAhead: number): string {
   const d = new Date();
   d.setDate(d.getDate() + daysAhead);
   const y = d.getFullYear();
@@ -73,7 +73,8 @@ export interface InvitePreset {
   patch: Partial<InviteConfig> & { stages?: InviteStage[] };
 }
 
-export const INVITE_PRESETS: InvitePreset[] = [
+/** Функція, а не константа: дати рахуються в момент вибору шаблону */
+export const createInvitePresets = (): InvitePreset[] => [
   {
     id: 'dinner',
     label: 'Вечеря',
@@ -197,5 +198,5 @@ export const DODGE_PHRASES = [
   'Спробуй ще 😄',
   'Не туди! 😉',
   'Кнопка соромиться 🙈',
-  'Тисни рожеву! 💖',
+  'Тисни іншу! 💖',
 ];

@@ -75,7 +75,11 @@ export default {
         if (contentLength > MAX_MEDIA_BYTES) {
           return jsonResponse({ error: 'Файл завеликий (максимум 18 МБ)' }, 413);
         }
-        const contentType = request.headers.get('content-type') || 'application/octet-stream';
+        // Лише медіа: HTML чи SVG з цього ж домену міг би виконати чужий скрипт
+        const contentType = request.headers.get('content-type') || '';
+        if (!/^(image\/(jpeg|png|webp|gif)|audio\/|video\/)/.test(contentType)) {
+          return jsonResponse({ error: 'Потрібне фото, аудіо або відео' }, 415);
+        }
         const data = await request.arrayBuffer();
         if (!data.byteLength) return jsonResponse({ error: 'Порожній файл' }, 400);
         if (data.byteLength > MAX_MEDIA_BYTES) {
@@ -98,13 +102,24 @@ export default {
           'arrayBuffer',
         );
         if (!result.value) return new Response('Not found', { status: 404 });
-        return new Response(result.value, {
-          status: 200,
-          headers: {
-            'Content-Type': result.metadata?.contentType || 'application/octet-stream',
-            'Cache-Control': 'public, max-age=31536000, immutable',
-          },
-        });
+        const headers = {
+          'Content-Type': result.metadata?.contentType || 'application/octet-stream',
+          'X-Content-Type-Options': 'nosniff',
+          'Cache-Control': 'public, max-age=31536000, immutable',
+          'Accept-Ranges': 'bytes',
+        };
+        // iPhone програє аудіо й відео лише тоді, коли сервер уміє віддавати їх частинами
+        const range = request.headers.get('range')?.match(/^bytes=(\d+)-(\d*)$/);
+        const size = result.value.byteLength;
+        const start = Number(range?.[1]);
+        const end = Math.min(Number(range?.[2] || size), size - 1);
+        if (range && start <= end) {
+          return new Response(result.value.slice(start, end + 1), {
+            status: 206,
+            headers: { ...headers, 'Content-Range': `bytes ${start}-${end}/${size}` },
+          });
+        }
+        return new Response(result.value, { headers });
       }
 
       // Create invite
@@ -186,7 +201,7 @@ export default {
         const body = JSON.parse(raw) as Partial<StoredResponse> & { initData?: string };
 
         const verifiedUser = await verifyTelegramInitData(body.initData, env.TELEGRAM_BOT_TOKEN);
-        const choices = Array.isArray(body.choices) ? body.choices.slice(0, 12) : [];
+        const choices = Array.isArray(body.choices) ? body.choices.filter(Boolean).slice(0, 12) : [];
 
         const entry: StoredResponse = {
           id: randomSlug(10),
@@ -215,6 +230,8 @@ export default {
           const who = entry.responderUsername
             ? `${escapeHtml(whoBase)} (@${escapeHtml(entry.responderUsername)})`
             : escapeHtml(whoBase);
+          const { date, time } = record.invite.ticket ?? {};
+          const when = [String(date ?? '').split('-').reverse().join('.'), time].filter(Boolean).join(', ');
           const choicesHtml = choices
             .map((c) => `• ${escapeHtml(c.stageTitle)}: ${escapeHtml(c.emoji)} <b>${escapeHtml(c.label)}</b>`)
             .join('\n');
@@ -223,9 +240,7 @@ export default {
             `💌 <b>Нова відповідь на запрошення!</b>`,
             `Від: <b>${who}</b>`,
             `Подія: ${escapeHtml(record.invite.ticket?.title || record.invite.title || 'Побачення')}`,
-            record.invite.ticket?.date
-              ? `Коли: ${escapeHtml(record.invite.ticket.date)} ${escapeHtml(record.invite.ticket.time || '')}`
-              : '',
+            when ? `Коли: ${escapeHtml(when)}` : '',
             entry.dodgeCount > 0 ? `Спроб натиснути «Ні»: <b>${entry.dodgeCount}</b> 😉` : '',
             choicesHtml ? `\n<b>Обраний план:</b>\n${choicesHtml}` : '',
             entry.note ? `\n💬 <i>«${escapeHtml(entry.note)}»</i>` : '',

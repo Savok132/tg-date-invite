@@ -1,13 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Copy, ExternalLink, RefreshCw, Send, Trash2 } from 'lucide-react';
-import type { InviteConfig, InviteResponse, SavedInviteMeta, ServerConfig } from '../types/invite';
+import type { InviteConfig, InviteResponse, SavedInviteMeta } from '../types/invite';
 import { deleteSavedInvite, fetchInviteResponses } from '../lib/api';
 import { formatTicketDate } from '../lib/id';
 import { buildTelegramShareUrl, openExternalUrl } from '../lib/telegram';
 
 interface MyInvitesProps {
   items: SavedInviteMeta[];
-  serverConfig: ServerConfig;
   onRefreshList: () => void;
   onOpenViewer: (invite: InviteConfig) => void;
   onCreateNew: () => void;
@@ -16,7 +15,6 @@ interface MyInvitesProps {
 
 export function MyInvites({
   items,
-  serverConfig,
   onRefreshList,
   onOpenViewer,
   onCreateNew,
@@ -70,7 +68,7 @@ export function MyInvites({
             Тут зберігаються створені тобою запрошення та відповіді.
           </p>
         </div>
-        {items.length > 0 && (
+        {items.some((item) => !item.isStatic) && (
           <button type="button" className="btn btn-secondary btn-sm" onClick={loadAllResponses} disabled={loading}>
             <RefreshCw size={15} />
             {loading ? 'Оновлюю...' : 'Оновити відповіді'}
@@ -98,15 +96,17 @@ export function MyInvites({
                   <div>
                     <div style={{ fontWeight: 900, fontSize: '1.08rem' }}>
                       {item.invite.ticket.locationEmoji} {item.title}
-                      {item.recipientName ? ` · для ${item.recipientName}` : ''}
+                      {item.recipientName ? ` · для: ${item.recipientName}` : ''}
                     </div>
                     <div style={{ fontSize: '0.82rem', color: 'var(--ink-muted)', fontWeight: 700, marginTop: 3 }}>
-                      📅 {formatTicketDate(item.invite.ticket.date)} о {item.invite.ticket.time} ·{' '}
-                      {item.isStatic
-                        ? 'Статичне посилання'
-                        : serverConfig.mode === 'local'
-                          ? 'Локальне запрошення'
-                          : 'Хмарне запрошення'}
+                      📅{' '}
+                      {[
+                        formatTicketDate(item.invite.ticket.date),
+                        item.invite.ticket.time,
+                        item.isStatic ? 'усе в посиланні' : 'на сервері',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
                     </div>
                   </div>
                   <button
@@ -157,7 +157,7 @@ export function MyInvites({
                         <div style={{ fontWeight: 900, marginBottom: 4 }}>
                           ✅{' '}
                           {r.responderName || item.recipientName
-                            ? `${r.responderName || item.recipientName} сказала «ТАК»!`
+                            ? `${r.responderName || item.recipientName}: «ТАК»!`
                             : 'Відповідь: «ТАК»!'}
                           {r.dodgeCount > 0 && (
                             <span style={{ color: 'var(--accent-strong)', marginLeft: 8, fontSize: '0.8rem' }}>
@@ -182,7 +182,9 @@ export function MyInvites({
                   </div>
                 ) : (
                   <div style={{ fontSize: '0.82rem', color: 'var(--ink-muted)', fontWeight: 700 }}>
-                    Очікуємо відповідь…
+                    {item.isStatic
+                      ? 'Відповідь прийде тобі звичайним повідомленням у Telegram'
+                      : 'Очікуємо відповідь…'}
                   </div>
                 )}
               </article>
