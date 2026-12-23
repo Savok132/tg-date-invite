@@ -1,3 +1,4 @@
+import { isEmoji } from '../lib/emoji';
 import { Cat, CatSticker, HeartShape } from './CatSticker';
 
 interface CatsProps {
@@ -54,7 +55,7 @@ export function CatsIllustration({ hugging = false, sad = false, size = 190 }: C
 export function PresetArtwork({ preset, compact }: { preset: string; compact: boolean }) {
   return (
     <div className={`media-sticker ${compact ? 'compact' : ''}`}>
-      {/^[^\p{L}\p{N}\s]+$/u.test(preset) ? <span>{preset}</span> : <CatSticker id={preset} size="100%" />}
+      {isEmoji(preset) ? <span>{preset}</span> : <CatSticker id={preset} size="100%" />}
     </div>
   );
 }

@@ -12,16 +12,16 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  ArrowUpDown,
   Check,
   Copy,
   ExternalLink,
   Image as ImageIcon,
   Mic,
-  Plus,
   Send,
+  Smile,
   Sparkles,
   Square,
-  Trash2,
   Upload,
   Video,
   X,
@@ -33,15 +33,29 @@ import type {
   MediaType,
   SavedInviteMeta,
   ServerConfig,
+  StageOption,
 } from '../types/invite';
 import { futureDateIso } from '../lib/defaults';
-import { suggestEmoji } from '../lib/emoji';
-import { makeId, formatDuration } from '../lib/id';
-import { applyTemplate, STICKERS, TEMPLATES, THEMES } from '../lib/library';
+import { followText, isEmoji, suggestEmoji } from '../lib/emoji';
+import { formatDuration } from '../lib/id';
+import {
+  applyTemplate,
+  findSet,
+  MAX_OPTIONS,
+  newOption,
+  newStage,
+  QUESTIONS,
+  STAGE_SETS,
+  START_OPTIONS,
+  STICKERS,
+  TEMPLATES,
+  THEMES,
+} from '../lib/library';
 import { compressImageFile, pickSupportedMimeType } from '../lib/media';
 import { publishInvite, uploadMediaFile } from '../lib/api';
 import { buildTelegramShareUrl, getTgUser, openExternalUrl, sendDataToBot } from '../lib/telegram';
 import { CatSticker, PawPrint } from './CatSticker';
+import { EmojiPicker, type PickerRequest } from './EmojiPicker';
 import { AudioSkinPreview } from './MediaDisplay';
 import { InviteViewer, type ViewerJumpTarget, type ViewerStep } from './InviteViewer';
 
@@ -99,6 +113,11 @@ export function Constructor({
   const [jumpTarget, setJumpTarget] = useState<ViewerJumpTarget>({ step: 'intro', seq: 0 });
   const jumpSeqRef = useRef(0);
   const [uploading, setUploading] = useState(false);
+  const [picker, setPicker] = useState<PickerRequest | null>(null);
+  /** Етап, у якому зараз міняють порядок варіантів */
+  const [sortingId, setSortingId] = useState('');
+  /** Щойно доданий порожній рядок одразу отримує курсор */
+  const [freshId, setFreshId] = useState('');
   // Файли й автоматичні відповіді можливі лише з сервером (worker/)
   const canUpload = serverConfig.persistent;
 
@@ -211,72 +230,41 @@ export function Constructor({
   const stopRecording = () => recorderRef.current?.stop();
 
   // Stage builder helpers
-  const addStage = () => {
-    const newStage: InviteStage = {
-      id: makeId('st', 6),
-      title: 'Ще одна деталь побачення',
-      options: [
-        { id: makeId('opt', 5), emoji: '✨', label: 'Варіант 1' },
-        { id: makeId('opt', 5), emoji: '💫', label: 'Варіант 2' },
-      ],
-    };
-    const next = [...invite.stages, newStage];
-    update({ stages: next });
-    jumpPreview('stages', next.length - 1);
+  const addStage = (stage: InviteStage) => {
+    if (!stage.title) setFreshId(stage.id);
+    update({ stages: [...invite.stages, stage] });
+    jumpPreview('stages', invite.stages.length);
   };
 
   const removeStage = (idx: number) => {
     const next = invite.stages.filter((_, i) => i !== idx);
     update({ stages: next });
-    if (next.length > 0) jumpPreview('stages', Math.max(0, Math.min(idx, next.length - 1)));
+    if (next.length > 0) jumpPreview('stages', Math.min(idx, next.length - 1));
+    else jumpPreview('question');
   };
 
-  const updateStageTitle = (idx: number, title: string) => {
-    const next = invite.stages.map((s, i) => (i === idx ? { ...s, title } : s));
-    update({ stages: next });
-  };
+  const updateStage = (idx: number, patch: Partial<InviteStage>) =>
+    update({ stages: invite.stages.map((s, i) => (i === idx ? { ...s, ...patch } : s)) });
 
-  const updateOption = (stageIdx: number, optIdx: number, patch: { emoji?: string; label?: string }) => {
-    const next = invite.stages.map((s, si) => {
-      if (si !== stageIdx) return s;
-      return {
-        ...s,
-        options: s.options.map((o, oi) => (oi === optIdx ? { ...o, ...patch } : o)),
-      };
+  const updateOption = (stageIdx: number, optIdx: number, patch: Partial<StageOption>) =>
+    updateStage(stageIdx, {
+      options: invite.stages[stageIdx].options.map((o, i) => (i === optIdx ? { ...o, ...patch } : o)),
     });
-    update({ stages: next });
+
+  const addOption = (stageIdx: number, label: string) => {
+    const option = newOption(label);
+    if (!label) setFreshId(option.id);
+    updateStage(stageIdx, { options: [...invite.stages[stageIdx].options, option] });
   };
 
-  const addOption = (stageIdx: number) => {
-    const next = invite.stages.map((s, si) => {
-      if (si !== stageIdx || s.options.length >= 5) return s;
-      return {
-        ...s,
-        options: [...s.options, { id: makeId('opt', 5), emoji: '💖', label: 'Новий варіант' }],
-      };
-    });
-    update({ stages: next });
-  };
-
-  const removeOption = (stageIdx: number, optIdx: number) => {
-    const next = invite.stages.map((s, si) => {
-      if (si !== stageIdx || s.options.length <= 1) return s;
-      return { ...s, options: s.options.filter((_, oi) => oi !== optIdx) };
-    });
-    update({ stages: next });
-  };
+  const removeOption = (stageIdx: number, optIdx: number) =>
+    updateStage(stageIdx, { options: invite.stages[stageIdx].options.filter((_, i) => i !== optIdx) });
 
   const moveOption = (stageIdx: number, optIdx: number, dir: -1 | 1) => {
-    const next = invite.stages.map((s, si) => {
-      if (si !== stageIdx) return s;
-      const target = optIdx + dir;
-      if (target < 0 || target >= s.options.length) return s;
-      const copy = [...s.options];
-      const [item] = copy.splice(optIdx, 1);
-      copy.splice(target, 0, item);
-      return { ...s, options: copy };
-    });
-    update({ stages: next });
+    const options = [...invite.stages[stageIdx].options];
+    const [option] = options.splice(optIdx, 1);
+    options.splice(optIdx + dir, 0, option);
+    updateStage(stageIdx, { options });
   };
 
   const handlePublish = async () => {
@@ -317,6 +305,60 @@ export function Constructor({
 
   const progressPct = ((studioStep + 1) / STUDIO_STEPS.length) * 100;
 
+  const ownEmoji = isEmoji(invite.media.preset ?? '') ? invite.media.preset : '';
+
+  const chip = (label: string, onClick: () => void) => (
+    <button key={label} type="button" className="preset-chip" onClick={onClick}>
+      <span>{suggestEmoji(label)}</span>
+      <span>{label}</span>
+    </button>
+  );
+
+  const emojiButton = (emoji: string, label: string, onPick: (emoji: string) => void) => (
+    <button
+      type="button"
+      className="input emoji-btn"
+      aria-label={`Змінити смайлик: ${label}`}
+      onClick={() => setPicker({ hint: label, onPick })}
+    >
+      {emoji}
+    </button>
+  );
+
+  /** Поле з кнопкою, що дописує смайлик у кінець тексту */
+  const textField = (
+    label: string,
+    value: string,
+    onText: (text: string) => void,
+    { multiline, ...props }: { multiline?: boolean; placeholder?: string; autoFocus?: boolean } = {},
+  ) => {
+    // Класи в app.css названі так само, як теги
+    const Field = multiline ? 'textarea' : 'input';
+    return (
+      <div className="text-field">
+        <label className="field">
+          <span className="field-label">{label}</span>
+          <Field
+            className={Field}
+            value={value}
+            onChange={(e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => onText(e.target.value)}
+            {...props}
+          />
+        </label>
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label={`Додати смайлик: ${label}`}
+          onClick={() =>
+            setPicker({ hint: value, onPick: (emoji) => onText(`${value.trimEnd()} ${emoji}`.trimStart()) })
+          }
+        >
+          <Smile size={18} />
+        </button>
+      </div>
+    );
+  };
+
   return (
     <div className="studio-layout">
       {/* LEFT: BUILDER CONTROLS */}
@@ -356,20 +398,12 @@ export function Constructor({
             <p className="panel-sub">Обери готовий шаблон або впиши власні слова: результат одразу видно в превʼю.</p>
 
             <div className="preset-strip">
-              {TEMPLATES.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  className="preset-chip"
-                  onClick={() => {
-                    onChange((cur) => applyTemplate(cur, t));
-                    onToast(`Застосовано шаблон «${t.label}»`);
-                  }}
-                >
-                  <span>{suggestEmoji(t.label)}</span>
-                  <span>{t.label}</span>
-                </button>
-              ))}
+              {TEMPLATES.map((t) =>
+                chip(t.label, () => {
+                  onChange((cur) => applyTemplate(cur, t));
+                  onToast(`Застосовано шаблон «${t.label}»`);
+                }),
+              )}
             </div>
 
             <div className="form-grid">
@@ -403,41 +437,31 @@ export function Constructor({
                 />
               </label>
 
-              <label className="field">
-                <span className="field-label">Текст на картці з фото / голосовим</span>
-                <input
-                  className="input"
-                  value={invite.cardPrompt}
-                  onChange={(e) => update({ cardPrompt: e.target.value })}
-                />
-              </label>
+              {textField('Текст на картці з фото / голосовим', invite.cardPrompt, (cardPrompt) => update({ cardPrompt }))}
 
-              <label className="field">
-                <span className="field-label">Головне питання</span>
-                <input
-                  className="input"
-                  value={invite.questionText}
-                  onChange={(e) => update({ questionText: e.target.value })}
-                />
-              </label>
+              <div className="field">
+                {textField('Головне питання', invite.questionText, (questionText) => update({ questionText }))}
+                <div className="preset-strip one-line">
+                  {QUESTIONS.map((questionText) => (
+                    <button
+                      key={questionText}
+                      type="button"
+                      className="preset-chip"
+                      aria-pressed={questionText === invite.questionText}
+                      onClick={() => {
+                        update({ questionText });
+                        jumpPreview('question');
+                      }}
+                    >
+                      {questionText}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
               <div className="form-row-2">
-                <label className="field">
-                  <span className="field-label">Кнопка згоди</span>
-                  <input
-                    className="input"
-                    value={invite.questionYesLabel}
-                    onChange={(e) => update({ questionYesLabel: e.target.value })}
-                  />
-                </label>
-                <label className="field">
-                  <span className="field-label">Кнопка відмови</span>
-                  <input
-                    className="input"
-                    value={invite.questionNoLabel}
-                    onChange={(e) => update({ questionNoLabel: e.target.value })}
-                  />
-                </label>
+                {textField('Кнопка згоди', invite.questionYesLabel, (questionYesLabel) => update({ questionYesLabel }))}
+                {textField('Кнопка відмови', invite.questionNoLabel, (questionNoLabel) => update({ questionNoLabel }))}
               </div>
 
               <div className="toggle-row">
@@ -523,6 +547,16 @@ export function Constructor({
                       <span>{p.label}</span>
                     </button>
                   ))}
+                  <button
+                    type="button"
+                    className={`preset-img-btn ${ownEmoji && !invite.media.url ? 'active' : ''}`}
+                    onClick={() =>
+                      setPicker({ hint: '', onPick: (preset) => updateMedia({ url: undefined, preset }) })
+                    }
+                  >
+                    <span className="preset-emoji">{ownEmoji || '😊'}</span>
+                    <span>Смайлик</span>
+                  </button>
                 </div>
 
                 {canUpload && (
@@ -730,103 +764,118 @@ export function Constructor({
             <h2 className="panel-title">Запропонуй план ідеального побачення</h2>
             <p className="panel-sub">Кожен етап — це картка вибору. Усе обране потрапить на квиток і в повідомлення тобі.</p>
 
-            {invite.stages.map((stage, sIdx) => (
-              <div className="stage-card" key={stage.id}>
-                <div className="stage-head">
-                  <button
-                    type="button"
-                    className="stage-badge"
-                    onClick={() => {
-                      jumpPreview('stages', sIdx);
-                    }}
-                  >
-                    Етап {sIdx + 1}
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-btn danger"
-                    aria-label="Видалити етап"
-                    onClick={() => removeStage(sIdx)}
-                  >
-                    <X size={18} />
-                  </button>
-                </div>
-
-                <label className="field" style={{ marginBottom: 12 }}>
-                  <span className="field-label">Заголовок</span>
-                  <input
-                    className="input"
-                    value={stage.title}
-                    onFocus={() => {
-                      jumpPreview('stages', sIdx);
-                    }}
-                    onChange={(e) => updateStageTitle(sIdx, e.target.value)}
-                  />
-                </label>
-
-                {stage.options.map((opt, oIdx) => (
-                  <div className="option-row" key={opt.id}>
-                    <input
-                      className="input emoji-input"
-                      maxLength={16}
-                      value={opt.emoji}
-                      onChange={(e) => updateOption(sIdx, oIdx, { emoji: e.target.value })}
-                    />
-                    <input
-                      className="input"
-                      value={opt.label}
-                      placeholder="Варіант"
-                      onChange={(e) => updateOption(sIdx, oIdx, { label: e.target.value })}
-                    />
+            {invite.stages.map((stage, sIdx) => {
+              const sorting = sortingId === stage.id;
+              const full = stage.options.length >= MAX_OPTIONS;
+              const ideas = (findSet(stage)?.options ?? []).filter(
+                (label) => !stage.options.some((opt) => opt.label === label),
+              );
+              return (
+                <div className="stage-card" key={stage.id} onFocus={() => jumpPreview('stages', sIdx)}>
+                  <div className="stage-head">
+                    <button type="button" className="stage-badge" onClick={() => jumpPreview('stages', sIdx)}>
+                      Етап {sIdx + 1}
+                    </button>
                     <div className="row-actions">
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        disabled={oIdx === 0}
-                        aria-label="Вгору"
-                        onClick={() => moveOption(sIdx, oIdx, -1)}
-                      >
-                        <ArrowUp size={15} />
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        disabled={oIdx === stage.options.length - 1}
-                        aria-label="Вниз"
-                        onClick={() => moveOption(sIdx, oIdx, 1)}
-                      >
-                        <ArrowDown size={15} />
-                      </button>
+                      {stage.options.length > 1 && (
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          aria-label="Змінити порядок варіантів"
+                          aria-pressed={sorting}
+                          onClick={() => setSortingId(sorting ? '' : stage.id)}
+                        >
+                          <ArrowUpDown size={17} />
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="icon-btn danger"
-                        disabled={stage.options.length <= 1}
-                        aria-label="Видалити варіант"
-                        onClick={() => removeOption(sIdx, oIdx)}
+                        aria-label="Видалити етап"
+                        onClick={() => removeStage(sIdx)}
                       >
-                        <Trash2 size={15} />
+                        <X size={18} />
                       </button>
                     </div>
                   </div>
-                ))}
 
-                <div className="stage-foot">
-                  <span className="count-tag">{stage.options.length} з 5</span>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    disabled={stage.options.length >= 5}
-                    onClick={() => addOption(sIdx)}
-                  >
-                    Додати ще <Plus size={15} />
-                  </button>
+                  {textField('Заголовок', stage.title, (title) => updateStage(sIdx, { title }), {
+                    placeholder: 'Наприклад: Куди підемо?',
+                    autoFocus: stage.id === freshId && !stage.title,
+                  })}
+
+                  {stage.options.map((opt, oIdx) => (
+                    <div className="option-row" key={opt.id}>
+                      {emojiButton(opt.emoji, opt.label, (emoji) => updateOption(sIdx, oIdx, { emoji }))}
+                      <input
+                        className="input"
+                        value={opt.label}
+                        placeholder="Варіант"
+                        aria-label={`Варіант ${oIdx + 1}`}
+                        autoFocus={opt.id === freshId && !opt.label}
+                        onChange={({ target: { value } }) =>
+                          updateOption(sIdx, oIdx, { label: value, emoji: followText(opt.emoji, opt.label, value) })
+                        }
+                      />
+                      {sorting ? (
+                        <div className="row-actions">
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            disabled={oIdx === 0}
+                            aria-label="Вгору"
+                            onClick={() => moveOption(sIdx, oIdx, -1)}
+                          >
+                            <ArrowUp size={17} />
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            disabled={oIdx === stage.options.length - 1}
+                            aria-label="Вниз"
+                            onClick={() => moveOption(sIdx, oIdx, 1)}
+                          >
+                            <ArrowDown size={17} />
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="icon-btn danger"
+                          disabled={stage.options.length <= 1}
+                          aria-label="Видалити варіант"
+                          onClick={() => removeOption(sIdx, oIdx)}
+                        >
+                          <X size={17} />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+
+                  <div className="field">
+                    <span className="field-label">
+                      {full ? `Це максимум: ${MAX_OPTIONS} варіантів` : 'Ще варіанти: торкнись, щоб додати'}
+                    </span>
+                    {!full && (
+                      <div className="preset-strip">
+                        {ideas.map((label) => chip(label, () => addOption(sIdx, label)))}
+                        {chip('Свій варіант', () => addOption(sIdx, ''))}
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
 
-            <button type="button" className="btn btn-primary btn-full" onClick={addStage}>
-              Додати етап <Plus size={18} />
-            </button>
+            <div className="field">
+              <span className="field-label">Додати етап</span>
+              <div className="preset-strip">
+                {STAGE_SETS.filter(({ title }) => !invite.stages.some((stage) => stage.title === title)).map((set) =>
+                  chip(set.label, () => addStage(newStage(set.title, set.options.slice(0, START_OPTIONS)))),
+                )}
+                {chip('Свій етап', () => addStage(newStage('', ['', ''])))}
+              </div>
+            </div>
           </div>
         )}
 
@@ -880,23 +929,22 @@ export function Constructor({
                 </label>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '68px minmax(0, 1fr)', gap: 10 }}>
-                <label className="field">
-                  <span className="field-label">Емодзі</span>
-                  <input
-                    className="input emoji-input"
-                    maxLength={16}
-                    value={invite.ticket.locationEmoji}
-                    onChange={(e) => updateTicket({ locationEmoji: e.target.value })}
-                  />
-                </label>
+              <div className="place-row">
+                {emojiButton(invite.ticket.locationEmoji || '📍', invite.ticket.location, (locationEmoji) =>
+                  updateTicket({ locationEmoji }),
+                )}
                 <label className="field">
                   <span className="field-label">Місце зустрічі</span>
                   <input
                     className="input"
                     value={invite.ticket.location}
                     placeholder="Наприклад: Парк Шевченка"
-                    onChange={(e) => updateTicket({ location: e.target.value })}
+                    onChange={({ target: { value } }) =>
+                      updateTicket({
+                        location: value,
+                        locationEmoji: followText(invite.ticket.locationEmoji, invite.ticket.location, value, '📍'),
+                      })
+                    }
                   />
                 </label>
               </div>
@@ -911,14 +959,9 @@ export function Constructor({
                 />
               </label>
 
-              <label className="field">
-                <span className="field-label">Мила записка внизу квитка</span>
-                <textarea
-                  className="textarea"
-                  value={invite.ticket.note || ''}
-                  onChange={(e) => updateTicket({ note: e.target.value })}
-                />
-              </label>
+              {textField('Мила записка внизу квитка', invite.ticket.note ?? '', (note) => updateTicket({ note }), {
+                multiline: true,
+              })}
 
               {serverConfig.persistent ? (
                 <label className="field">
@@ -1034,6 +1077,8 @@ export function Constructor({
           ))}
         </div>
       </aside>
+
+      {picker && <EmojiPicker {...picker} onClose={() => setPicker(null)} />}
 
       {/* PUBLISH MODAL */}
       {publishedMeta && (

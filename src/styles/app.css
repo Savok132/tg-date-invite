@@ -336,9 +336,21 @@
   transform: translateY(-1px);
 }
 
+.preset-chip[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: #fff;
+}
+
+.field .preset-strip {
+  gap: 6px;
+  margin: 0;
+}
+
 /* Form controls */
 .form-grid {
   display: grid;
+  /* Без minmax рядок ідей, що гортається, розтягнув би картку */
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
 }
 
@@ -388,6 +400,21 @@
 .textarea {
   resize: vertical;
   min-height: 76px;
+}
+
+.text-field {
+  position: relative;
+}
+
+.text-field .input,
+.text-field .textarea {
+  padding-right: 42px;
+}
+
+.text-field .icon-btn {
+  position: absolute;
+  right: 7px;
+  bottom: 7px;
 }
 
 .toggle-row {
@@ -545,6 +572,14 @@
   max-width: 100%;
 }
 
+.preset-emoji {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  font-size: 2.6rem;
+  line-height: 1;
+}
+
 .preset-img-btn.active {
   border-color: var(--accent);
   background: #fff;
@@ -629,16 +664,31 @@
 
 .option-row {
   display: grid;
-  grid-template-columns: 54px minmax(0, 1fr) auto;
-  gap: 8px;
+  grid-template-columns: 46px minmax(0, 1fr) auto;
+  gap: 7px;
   align-items: center;
   margin-bottom: 8px;
 }
 
-.emoji-input {
-  text-align: center;
-  font-size: 1.2rem;
-  padding: 8px 6px;
+.stage-card .text-field,
+.stage-card .option-row:last-of-type {
+  margin-bottom: 12px;
+}
+
+.place-row {
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr);
+  gap: 7px;
+  align-items: end;
+}
+
+.emoji-btn {
+  height: 46px;
+  padding: 0;
+  font-size: 1.35rem;
+  line-height: 1;
+  background: var(--accent-pale);
+  border-color: var(--accent-soft);
 }
 
 .row-actions {
@@ -668,22 +718,14 @@
   color: #dc2626;
 }
 
+.icon-btn[aria-pressed='true'] {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
 .icon-btn:disabled {
   opacity: 0.3;
   cursor: not-allowed;
-}
-
-.stage-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-top: 10px;
-}
-
-.count-tag {
-  font-size: 0.78rem;
-  font-weight: 800;
-  color: var(--ink-muted);
 }
 
 /* Theme swatches */
@@ -1137,6 +1179,23 @@
   border-color: var(--accent);
   background: #fff;
   box-shadow: 0 10px 22px -12px var(--accent-glow);
+}
+
+/* Шість і більше варіантів мають влізти на екран телефона */
+.plan-options.dense {
+  gap: 6px;
+}
+
+.dense .plan-option-btn {
+  padding: 5px 14px;
+  font-size: 0.92rem;
+}
+
+.dense .plan-emoji {
+  width: 34px;
+  height: 34px;
+  border-radius: 12px;
+  font-size: 1.2rem;
 }
 
 .plan-emoji {
@@ -1817,6 +1876,88 @@
   color: var(--ink-muted);
 }
 
+/* Emoji picker */
+.emoji-sheet {
+  width: min(430px, 100%);
+  max-width: none;
+  height: min(600px, 86%);
+  max-height: none;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: #fff;
+  color: var(--ink);
+  animation: popIn 0.2s ease;
+}
+
+.emoji-sheet::backdrop {
+  background: rgba(74, 59, 71, 0.46);
+}
+
+.emoji-sheet-body {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 14px max(14px, env(safe-area-inset-bottom));
+}
+
+.emoji-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.emoji-sheet-head b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.emoji-tabs {
+  display: flex;
+  justify-content: space-between;
+}
+
+.emoji-tabs button {
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  font-size: 1.15rem;
+  opacity: 0.62;
+}
+
+.emoji-tabs button[aria-pressed='true'] {
+  background: var(--accent-soft);
+  opacity: 1;
+}
+
+.emoji-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.emoji-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.emoji-grid button {
+  height: 44px;
+  border-radius: 12px;
+  font-size: 1.6rem;
+  line-height: 1;
+}
+
+.emoji-grid button:hover,
+.emoji-fit button {
+  background: var(--accent-pale);
+}
+
 .share-box {
   display: flex;
   align-items: center;
@@ -1941,7 +2082,40 @@
   }
 }
 
+/* Пальцем, а не мишею */
+@media (hover: none) {
+  /* Довгі ідеї стовпчиком зайняли б пів екрана, тому їх гортають убік */
+  .preset-strip.one-line {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .one-line .preset-chip {
+    flex-shrink: 0;
+  }
+
+  /* Сторінка під панеллю смайликів не має гортатись */
+  html:has(dialog[open]) {
+    overflow: hidden;
+  }
+}
+
 @media (max-width: 520px) {
+  .panel-card {
+    padding: 16px;
+  }
+
+  .stage-card {
+    padding: 13px;
+  }
+
+  .emoji-sheet {
+    width: 100%;
+    margin: auto 0 0;
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  }
+
   .step-tabs {
     grid-template-columns: repeat(2, 1fr);
   }

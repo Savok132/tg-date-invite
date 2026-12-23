@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { EMOJI_SECTIONS, followText, matchEmoji, searchEmoji, suggestEmoji } from './emoji.ts';
+import { EMOJI_SECTIONS, followText, isEmoji, matchEmoji, searchEmoji, suggestEmoji } from './emoji.ts';
 
 test('смайлик підбирається за словом, схожі слова не плутаються', () => {
   for (const [text, emoji] of [
@@ -33,11 +33,12 @@ test('автоматичний смайлик іде за назвою, обра
 });
 
 test('панель: пошук за початком слова, «Підходить» від найточнішого', () => {
-  const found = (query) => searchEmoji(query).map((item) => item.emoji);
+  const emojis = (items) => items.map((item) => item.emoji);
+  const found = (query) => emojis(searchEmoji(query));
   assert.deepEqual(found('кав'), ['🍉', '☕']);
   assert.ok(found('Піца з грибами').includes('🍄'));
   assert.deepEqual(found(' '), []);
-  assert.deepEqual(matchEmoji('Вареники з сиром'), ['🥟', '🧀']);
+  assert.deepEqual(emojis(matchEmoji('Вареники з сиром')), ['🥟', '🧀']);
 });
 
 test('кожен смайлик справжній, підписаний і стоїть у панелі один раз', () => {
@@ -45,6 +46,9 @@ test('кожен смайлик справжній, підписаний і ст
   for (const { emoji, name } of items) {
     assert.match(emoji, /^\p{RGI_Emoji}$/v, name);
     assert.match(name, /^[А-ЯІЇЄҐ]/, emoji);
+    assert.ok(isEmoji(emoji), emoji);
   }
+  assert.ok(isEmoji('🇺🇦'));
+  for (const text of ['cats', 'couple-hearts', 'кава ☕', '?', '']) assert.ok(!isEmoji(text), text);
   assert.equal(new Set(items.map((item) => item.emoji)).size, items.length);
 });

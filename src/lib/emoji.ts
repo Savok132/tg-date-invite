@@ -330,22 +330,26 @@ export const EMOJI_SECTIONS = SOURCE.map(([title, rows]) => ({
 }));
 
 const ITEMS = EMOJI_SECTIONS.flatMap((section) => section.items);
-const STEMS = ITEMS.flatMap(({ emoji, stems }) => stems.map((stem) => ({ emoji, stem })));
+const STEMS = ITEMS.flatMap((item) => item.stems.map((stem) => ({ item, stem })));
 
 /** Усе, що підходить до назви: спершу найдовший збіг, а з однакових — той, що раніше в тексті */
-export function matchEmoji(text: string): string[] {
+export function matchEmoji(text: string) {
   const words = normalize(text);
   const found = STEMS.filter(({ stem }) => words.includes(stem)).sort(
     (a, b) => b.stem.length - a.stem.length || words.indexOf(a.stem) - words.indexOf(b.stem),
   );
-  return [...new Set(found.map(({ emoji }) => emoji))];
+  return [...new Set(found.map(({ item }) => item))];
 }
 
-export const suggestEmoji = (text: string, fallback = '✨'): string => matchEmoji(text)[0] ?? fallback;
+export const suggestEmoji = (text: string, fallback = '✨'): string => matchEmoji(text)[0]?.emoji ?? fallback;
 
 /** Смайлик, якого ніхто не обирав, іде за назвою, а обраний вручну лишається */
 export const followText = (emoji: string, was: string, now: string, fallback?: string): string =>
   !emoji || emoji === suggestEmoji(was, fallback) ? suggestEmoji(now, fallback) : emoji;
+
+/** Смайлик, а не слово: без літер і цифр */
+export const isEmoji = (text: string): boolean =>
+  !/[\p{L}\p{N}\s]/u.test(text) && /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(text);
 
 /** Для пошуку в панелі: вистачає й початку слова */
 export function searchEmoji(query: string) {

@@ -427,10 +427,12 @@ export function InviteViewer({
                   </div>
                 </div>
 
-                <h2 className="viewer-title">{currentStage.title}</h2>
+                <h2 className="viewer-title">{currentStage.title || `Етап ${stageIndex + 1}`}</h2>
 
-                <div className="plan-options">
+                <div className={`plan-options ${currentStage.options.length > 5 ? 'dense' : ''}`}>
                   {currentStage.options.map((opt) => {
+                    // Так само порожню назву показує вже надіслане посилання
+                    const label = opt.label || 'Варіант';
                     const isSelected = choices[currentStage.id]?.optionId === opt.id;
                     return (
                       <button
@@ -438,11 +440,11 @@ export function InviteViewer({
                         type="button"
                         className={`plan-option-btn ${isSelected ? 'selected' : ''}`}
                         onClick={() =>
-                          handleStageSelect(currentStage.id, currentStage.title, opt.id, opt.emoji, opt.label)
+                          handleStageSelect(currentStage.id, currentStage.title, opt.id, opt.emoji, label)
                         }
                       >
                         <span className="plan-emoji">{opt.emoji || '✨'}</span>
-                        <span>{opt.label}</span>
+                        <span>{label}</span>
                         <span className="plan-check">{isSelected && <PawPrint size={16} />}</span>
                       </button>
                     );
