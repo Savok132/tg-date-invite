@@ -29,7 +29,6 @@ import {
 } from 'lucide-react';
 import type {
   AudioTheme,
-  ImagePreset,
   InviteConfig,
   InviteStage,
   InviteTheme,
@@ -78,7 +77,7 @@ const AUDIO_SKINS: Array<{ id: AudioTheme; label: string }> = [
   { id: 'cassette', label: 'Касета' },
 ];
 
-const IMAGE_PRESETS: Array<{ id: ImagePreset; label: string; emoji: string }> = [
+const IMAGE_PRESETS: Array<{ id: string; label: string; emoji: string }> = [
   { id: 'cats', label: 'Котики', emoji: '🐱' },
   { id: 'couple-hearts', label: 'Листівка', emoji: '💌' },
   { id: 'cinema', label: 'Кіно', emoji: '🎬' },

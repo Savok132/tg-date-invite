@@ -48,7 +48,7 @@ export function createDefaultInvite(): InviteConfig {
         options: [
           { id: 'walk', emoji: '🌙', label: 'Вечірня прогулянка' },
           { id: 'cinema', emoji: '🎬', label: 'Кіно' },
-          { id: 'coffee', emoji: '☕', label: 'Десерт і кава' },
+          { id: 'coffee', emoji: '🍰', label: 'Десерт і кава' },
         ],
       },
     ],

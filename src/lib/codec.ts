@@ -1,4 +1,4 @@
-import type { AudioTheme, ImagePreset, InviteConfig, InviteTheme, MediaType } from '../types/invite';
+import type { AudioTheme, InviteConfig, InviteTheme, MediaType } from '../types/invite';
 // Розширення .ts потрібне, щоб bot/index.test.mjs читав цей файл напряму, без збірки
 import { createDefaultInvite } from './defaults.ts';
 
@@ -20,7 +20,7 @@ export interface CompactInvite {
   th?: InviteTheme;
   dg?: 0 | 1; // dodgingNo
   mt?: MediaType;
-  mp?: ImagePreset;
+  mp?: string; // id наліпки або смайлик
   at?: AudioTheme;
   al?: string; // audioTitle
   mu?: string; // external https media url (optional)

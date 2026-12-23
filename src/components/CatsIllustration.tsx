@@ -1,5 +1,3 @@
-import type { ImagePreset } from '../types/invite';
-
 interface CatsProps {
   hugging?: boolean;
   sad?: boolean;
@@ -182,7 +180,7 @@ export function CatsIllustration({ hugging = false, sad = false, size = 190 }: C
   );
 }
 
-export function PresetArtwork({ preset }: { preset: ImagePreset }) {
+export function PresetArtwork({ preset }: { preset: string }) {
   if (preset === 'cats') {
     return (
       <div

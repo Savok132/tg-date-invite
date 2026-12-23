@@ -1,7 +1,6 @@
 export type MediaType = 'image' | 'voice' | 'circle';
 export type AudioTheme = 'vinyl' | 'cd' | 'cassette';
-export type InviteTheme = 'rose' | 'peach' | 'lavender' | 'cream';
-export type ImagePreset = 'cats' | 'couple-hearts' | 'cinema' | 'coffee';
+export type InviteTheme = 'rose' | 'peach' | 'vanilla' | 'mint' | 'winter' | 'lavender' | 'cream' | 'night';
 
 export interface StageOption {
   id: string;
@@ -19,8 +18,8 @@ export interface InviteMedia {
   type: MediaType;
   /** URL завантаженого файлу (фото / голосове / відео-кружок) */
   url?: string;
-  /** Вбудована ілюстрація, якщо власне фото ще не завантажене */
-  preset?: ImagePreset;
+  /** id наліпки з lib/library.ts або смайлик, якщо власного фото немає */
+  preset?: string;
   /** Обраний скін програвача для голосового */
   audioTheme: AudioTheme;
   /** Підпис на етикетці платівки / CD / касети */
