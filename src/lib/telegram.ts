@@ -36,6 +36,8 @@ interface TgWebApp {
 
 declare global {
   interface Window {
+    /** Лише в Mini App: скрипт Telegram завантажився, див. index.html */
+    telegramReady?: Promise<unknown>;
     Telegram?: {
       WebApp?: TgWebApp;
     };

@@ -3,6 +3,7 @@ import { beforeEach, test } from 'node:test';
 import { eventDates } from '../src/lib/calendar.ts';
 import { decodeInvitePayloadAsync, encodeInviteCompactAsync } from '../src/lib/codec.ts';
 import { createDefaultInvite, futureDateIso } from '../src/lib/defaults.ts';
+import { formatTicketDate } from '../src/lib/id.ts';
 import { buildTelegramShareUrl } from '../src/lib/telegram.ts';
 
 process.env.TELEGRAM_BOT_TOKEN = 'test';
@@ -12,7 +13,9 @@ const { encodeCompact, handleCallback, handleMessage, parseCustomOptions, parseD
 
 let calls = [];
 let failSending = false;
+let networkFails = 0;
 globalThis.fetch = async (url, init) => {
+  if (networkFails-- > 0) throw new TypeError('fetch failed');
   const method = String(url).split('/').pop();
   calls.push({ method, ...JSON.parse(init.body) });
   return Response.json({ ok: !(failSending && method === 'sendMessage'), result: {} });
@@ -24,6 +27,7 @@ let state;
 beforeEach(() => {
   calls = [];
   failSending = false;
+  networkFails = 0;
   state = { offset: 0, sessions: {} };
 });
 
@@ -78,13 +82,13 @@ test('шаблон рахує дату від сьогодні', async () => {
   await press('tpl:coffee');
   const { ticket } = await lastInvite();
   assert.equal(ticket.date, futureDateIso(1));
-  assert.equal(ticket.title, 'Прогулянку');
+  assert.equal(ticket.title, 'Побачення за кавою');
 });
 
 test('у посиланнях «поділитися» пробіли не стають плюсами', async () => {
   await press('tpl:dinner');
   const fromBot = calls.at(-1).reply_markup.inline_keyboard[1][0].url;
-  const fromSite = buildTelegramShareUrl('https://example.com/', 'Я кажу ТАК на «Вечерю»');
+  const fromSite = buildTelegramShareUrl('https://example.com/', 'Я кажу ТАК на «Романтичний вечір»');
   for (const url of [fromBot, fromSite]) assert.match(url, /^https:\/\/t\.me\/share\/url\?url=[^+]+%20[^+]+$/);
 });
 
@@ -113,6 +117,12 @@ test('невдала відповідь повторює крок, а не гу�
   failSending = true;
   await press('dg:1');
   assert.ok(session(), 'чернетка лишається, якщо Telegram не прийняв повідомлення');
+});
+
+test('збій мережі: повідомлення надсилається ще раз', async () => {
+  networkFails = 1;
+  await say('/cancel');
+  assert.deepEqual(calls.map((c) => c.method), ['sendMessage']);
 });
 
 test('конструктор із клавіатури повертає посилання в чат', async () => {
@@ -146,6 +156,14 @@ test('розбір дати, часу й емодзі', () => {
   assert.deepEqual(splitEmoji('❤️Серце', '✨'), ['❤️', 'Серце']);
   assert.deepEqual(splitEmoji('2 піци', '✨'), ['✨', '2 піци']);
   assert.equal(parseCustomOptions('1,2,3,4,5,6').length, 5);
+});
+
+test('дата без року — найближча, а на квитку — з днем тижня', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-23T12:00') });
+  assert.equal(parseDate('23.12'), '2026-12-23');
+  assert.equal(parseDate('5.1'), '2027-01-05');
+  assert.equal(parseDate('31.02'), null);
+  assert.equal(formatTicketDate('2026-12-26'), 'субота, 26 грудня');
 });
 
 test('сайт зберігає свої підписи й порожні поля, а старі посилання відкриваються', async () => {

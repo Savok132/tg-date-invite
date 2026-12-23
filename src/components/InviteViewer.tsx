@@ -41,6 +41,8 @@ export interface ViewerJumpTarget {
 interface InviteViewerProps {
   invite: InviteConfig;
   previewMode?: boolean;
+  /** Автор дивиться своє запрошення на весь екран */
+  ownPreview?: boolean;
   jumpTarget?: ViewerJumpTarget | null;
   onStepChange?: (step: ViewerStep) => void;
   onBackToCreator?: () => void;
@@ -51,8 +53,8 @@ const BARCODE_WIDTHS = [3, 1, 2, 4, 1, 2, 1, 3, 2, 1, 4, 1, 2, 3, 1, 2, 2, 4, 1,
 const DODGE_SLOTS: Array<{ x: number; y: number }> = [
   { x: 78, y: 0 },
   { x: -78, y: 4 },
-  { x: 84, y: 18 },
-  { x: -84, y: 18 },
+  { x: 76, y: 18 },
+  { x: -76, y: 18 },
   { x: 0, y: 20 },
   { x: 56, y: -4 },
   { x: -56, y: -4 },
@@ -61,6 +63,7 @@ const DODGE_SLOTS: Array<{ x: number; y: number }> = [
 export function InviteViewer({
   invite,
   previewMode = false,
+  ownPreview = false,
   jumpTarget = null,
   onStepChange,
   onBackToCreator,
@@ -81,7 +84,7 @@ export function InviteViewer({
   const lastJumpSeqRef = useRef<number>(-1);
 
   const burstSeq = useRef(0);
-  const recipient = invite.recipientName || (previewMode ? '' : getTgUser()?.first_name);
+  const recipient = invite.recipientName || (previewMode || ownPreview ? '' : getTgUser()?.first_name);
   // Двокрапка, як на подарунковій бірці: імʼя вписують і як «Оля», і як «Олі»
   const forWhom = recipient && `Для: ${recipient}`;
 
@@ -174,12 +177,13 @@ export function InviteViewer({
   };
 
   const orderedChoices = inStageOrder(choices);
+  const noLabel = invite.questionNoLabel || 'Подумаю';
   const { ticket } = invite;
   const hasDate = /^\d{4}-\d{2}-\d{2}$/.test(ticket.date);
 
   // Без сервера відповідь їде лише повідомленням, яке людина надсилає сама
   const needsReply = !invite.id || responseStatus === 'manual';
-  const replyLabel = invite.senderUsername ? 'Відповісти в TG' : 'Надіслати відповідь';
+  const replyLabel = invite.senderUsername ? 'Відповісти в Telegram' : 'Надіслати відповідь';
 
   const handleReply = () => {
     const when = [formatTicketDate(ticket.date), ticket.time].filter(Boolean).join(', ');
@@ -187,7 +191,7 @@ export function InviteViewer({
       `Я кажу ТАК на «${ticket.title || 'Побачення'}» (${when})! 💖`,
       orderedChoices.length > 0 &&
         `Мій вибір: ${orderedChoices.map((c) => `${c.emoji} ${c.label}`).join(', ')}`,
-      dodgeCount > 0 && `Кнопка «Ні» тікала ${dodgeCount}×`,
+      dodgeCount > 0 && `Кнопка «${noLabel}» тікала ${dodgeCount}×`,
       guestNote.trim() && `Коментар: ${guestNote.trim()}`,
     ]
       .filter(Boolean)
@@ -204,7 +208,7 @@ export function InviteViewer({
   const noButtonLabel =
     invite.dodgingNo && dodgeCount > 0
       ? DODGE_PHRASES[(dodgeCount - 1) % DODGE_PHRASES.length]
-      : invite.questionNoLabel || 'Подумаю';
+      : noLabel;
 
   const currentStage = invite.stages[Math.min(stageIndex, Math.max(0, invite.stages.length - 1))];
   const stageProgress = invite.stages.length
@@ -257,9 +261,7 @@ export function InviteViewer({
                 <ArrowUp size={36} strokeWidth={3} />
               </div>
             </button>
-            <p className="intro-hint">
-              {invite.introHint || 'Натисни на серце — я дещо підготував для тебе'}
-            </p>
+            <p className="intro-hint">{invite.introHint}</p>
           </div>
         </div>
       )}
@@ -272,11 +274,11 @@ export function InviteViewer({
         >
           <FloatingHeartsBg />
 
-          {!previewMode && onBackToCreator && (
+          {ownPreview && (
             <div style={{ position: 'relative', zIndex: 5, padding: '12px 16px 0' }}>
               <button type="button" className="back-link" onClick={onBackToCreator}>
                 <ArrowLeft size={16} />
-                Створити своє запрошення
+                Назад до конструктора
               </button>
             </div>
           )}
@@ -341,7 +343,7 @@ export function InviteViewer({
                     goStep('question');
                   }}
                 >
-                  {invite.exitStayLabel || 'Так, хочу'}
+                  {invite.exitStayLabel || 'Ні, залишаюся'}
                 </button>
                 <button type="button" className="back-link" onClick={() => goStep('card')}>
                   <ArrowLeft size={15} />
@@ -409,7 +411,7 @@ export function InviteViewer({
                 </div>
 
                 <div className="dodge-caption">
-                  {dodgeCount > 0 ? `Спроб натиснути «Ні»: ${dodgeCount} 😉` : ''}
+                  {dodgeCount > 0 ? `Спроб натиснути «${noLabel}»: ${dodgeCount} 😉` : ''}
                 </div>
 
                 <button type="button" className="back-link" onClick={() => goStep('card')}>
@@ -478,10 +480,10 @@ export function InviteViewer({
               <div className="printer-wrap">
                 <div className="printer-head">
                   <div className="printer-top-row">
-                    <span>Ticket Printer</span>
+                    <span>Принтер квитків</span>
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                       <span className="printer-led" />
-                      Ready
+                      Готово
                     </span>
                   </div>
                   <div className="printer-slot" />
@@ -571,7 +573,7 @@ export function InviteViewer({
                   {!previewMode && needsReply && (
                     <div className="info-banner" style={{ textAlign: 'center', padding: '8px 12px' }}>
                       Щоб вибір дійшов до мене, натисни <b>«{replyLabel}»</b>
-                      {invite.senderUsername ? '' : ' й обери наш чат'} 💌
+                      {invite.senderUsername ? '' : ' і обери наш чат'} 💌
                     </div>
                   )}
 
@@ -580,7 +582,7 @@ export function InviteViewer({
                       <input
                         className="input"
                         style={{ background: 'rgba(255,255,255,0.9)', padding: '9px 12px', fontSize: '0.84rem' }}
-                        placeholder="Побажання чи коментар (необов'язково)"
+                        placeholder="Побажання чи коментар (необовʼязково)"
                         maxLength={400}
                         value={guestNote}
                         onChange={(e) => setGuestNote(e.target.value)}
@@ -661,6 +663,13 @@ export function InviteViewer({
                       Ще раз
                     </button>
                   </div>
+
+                  {/* Лише тут: на попередніх екранах випадковий дотик губив би запрошення */}
+                  {onBackToCreator && !ownPreview && (
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={onBackToCreator}>
+                      Створити своє запрошення
+                    </button>
+                  )}
                 </div>
               </div>
             )}

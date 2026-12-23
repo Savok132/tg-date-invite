@@ -65,7 +65,7 @@ export function MyInvites({
         <div>
           <h1 className="studio-title">Мої запрошення</h1>
           <p className="panel-sub" style={{ marginBottom: 0 }}>
-            Тут зберігаються створені тобою запрошення та відповіді.
+            Тут зберігаються запрошення, створені на цьому пристрої.
           </p>
         </div>
         {items.some((item) => !item.isStatic) && (
@@ -79,8 +79,8 @@ export function MyInvites({
       {items.length === 0 ? (
         <div className="empty-state">
           <div style={{ fontSize: '3rem', marginBottom: 8 }}>💌</div>
-          <h2 className="panel-title">Поки ще немає запрошень</h2>
-          <p className="panel-sub">Створи перше за пару хвилин у конструкторі й відправ у Telegram!</p>
+          <h2 className="panel-title">Поки що немає запрошень</h2>
+          <p className="panel-sub">Створи перше за кілька хвилин у конструкторі й відправ у Telegram!</p>
           <button type="button" className="btn btn-primary" onClick={onCreateNew}>
             Створити запрошення
           </button>
@@ -133,12 +133,12 @@ export function MyInvites({
                     className="btn btn-secondary btn-sm"
                     onClick={() =>
                       openExternalUrl(
-                        buildTelegramShareUrl(targetUrl, `Я підготував для тебе особливе запрошення 💌`),
+                        buildTelegramShareUrl(targetUrl, 'Маю для тебе особливе запрошення 💌'),
                       )
                     }
                   >
                     <Send size={14} />
-                    Поділитися в TG
+                    Поділитися в Telegram
                   </button>
                   <button
                     type="button"
@@ -156,9 +156,7 @@ export function MyInvites({
                       <div className="resp-card" key={r.id || i}>
                         <div style={{ fontWeight: 900, marginBottom: 4 }}>
                           ✅{' '}
-                          {r.responderName || item.recipientName
-                            ? `${r.responderName || item.recipientName}: «ТАК»!`
-                            : 'Відповідь: «ТАК»!'}
+                          {r.responderName || 'Відповідь'}: «ТАК»!
                           {r.dodgeCount > 0 && (
                             <span style={{ color: 'var(--accent-strong)', marginLeft: 8, fontSize: '0.8rem' }}>
                               (кнопка тікала {r.dodgeCount}×)

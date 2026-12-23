@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import zlib from 'node:zlib';
+import { futureDateIso } from '../src/lib/defaults.ts';
+import { formatTicketDate } from '../src/lib/id.ts';
 
 const STATE_PATH = path.join(import.meta.dirname, '.state.json');
 
@@ -25,8 +27,8 @@ const QUESTIONS = [
 
 const STAGE1_PRESETS = {
   classic: ['Що будемо їсти?', [['🍕', 'Піца'], ['🍔', 'Бургери'], ['🍝', 'Паста'], ['🍣', 'Суші']]],
-  dinner: ['Що будемо їсти?', [['🍝', 'Паста'], ['🍕', 'Піца'], ['🍷', 'Вино і закуски']]],
-  coffee: ['Що візьмемо з собою?', [['☕', 'Лате'], ['🍵', 'Матча'], ['🍫', 'Какао']]],
+  dinner: ['Що будемо їсти?', [['🍝', 'Паста'], ['🍕', 'Піца'], ['🍷', 'Вино й закуски']]],
+  coffee: ['Що візьмемо із собою?', [['☕', 'Лате'], ['🍵', 'Матча'], ['🍫', 'Какао']]],
   cinema: ['Які снеки взяти?', [['🍿', 'Попкорн'], ['🍕', 'Піца'], ['🍓', 'Солодощі']]],
 };
 
@@ -38,8 +40,8 @@ const STAGE2_PRESETS = {
 
 const THEME_LABELS = {
   rose: '🌸 Рожевий',
-  peach: '🍑 Персик',
-  lavender: '💜 Лаванда',
+  peach: '🍑 Персиковий',
+  lavender: '💜 Лавандовий',
   cream: '🤍 Кремовий',
 };
 
@@ -53,24 +55,25 @@ const MEDIA_OPTIONS = {
   coffee: { label: '☕ Кава', mt: 'image', mp: 'coffee' },
 };
 
-// `days` — через скільки днів побачення: дату рахуємо в момент натискання, а не під час запуску бота
+// `days` — через скільки днів побачення: дату рахуємо в момент натискання, а не під час запуску бота.
+// `ti` стоїть і після «твій квиток на», і окремо в календарі, тож має годитися для обох місць
 const QUICK_TEMPLATES = {
   dinner: {
     days: 2,
-    ti: 'Вечерю',
-    q: 'Підемо зі мною на романтичну вечерю?',
+    ti: 'Романтичний вечір',
+    q: 'Підеш зі мною на романтичну вечерю?',
     th: 'rose',
     mt: 'voice',
     at: 'vinyl',
     st: [STAGE1_PRESETS.dinner, STAGE2_PRESETS.walk],
     tm: '19:30',
-    lo: 'Затишна траторія',
+    lo: 'Затишний ресторанчик',
     le: '🕯️',
     no: 'Столик уже чекає на нас!',
   },
   coffee: {
     days: 1,
-    ti: 'Прогулянку',
+    ti: 'Побачення за кавою',
     q: 'Вирвемося на каву й прогулянку вдвох?',
     th: 'peach',
     mt: 'image',
@@ -125,7 +128,7 @@ export function encodeCompact(compact) {
     : `j${raw.toString('base64url')}`;
 }
 
-/** Дані від веб-конструктора. Беремо з них лише вміст ?d=, а саме посилання бот збирає сам */
+/** Дані від вебконструктора. Беремо з них лише вміст ?d=, а саме посилання бот збирає сам */
 function parseWebAppData(raw) {
   try {
     const encoded = new URL(JSON.parse(raw).url).searchParams.get('d');
@@ -142,23 +145,23 @@ function parseWebAppData(raw) {
 /** Обрізає за символами, щоб не розрізати емодзі навпіл */
 const cut = (text, max) => [...text].slice(0, max).join('');
 
-function futureDateIso(daysAhead) {
-  const d = new Date();
-  d.setDate(d.getDate() + daysAhead);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
-/** 25.12.2026, 25.12.26 або 2026-12-25 → ISO; null — такої дати немає або вона вже минула */
+/** 25.12, 25.12.2026, 25.12.26 або 2026-12-25 → ISO; null — такої дати немає або вона вже минула */
 export function parseDate(raw) {
   const s = raw.trim();
   const iso = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
-  const eu = s.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4}|\d{2})$/);
+  const eu = s.match(/^(\d{1,2})[./-](\d{1,2})(?:[./-](\d{4}|\d{2}))?$/);
   if (!iso && !eu) return null;
-  const [year, month, day] = iso ? iso.slice(1) : [eu[3].padStart(4, '20'), eu[2], eu[1]];
-  const date = `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
-  // 31.02 Date мовчки переносить на березень, тому звіряємо результат із введеним
-  const real = new Date(Date.UTC(year, month - 1, day)).toISOString().slice(0, 10);
-  return real === date && date >= futureDateIso(0) ? date : null;
+  const today = futureDateIso(0);
+  const thisYear = Number(today.slice(0, 4));
+  const [year, month, day] = iso ? iso.slice(1) : [eu[3]?.padStart(4, '20'), eu[2], eu[1]];
+  // Без року — найближча така дата
+  for (const y of year ? [year] : [thisYear, thisYear + 1]) {
+    const date = `${y}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
+    // 31.02 Date мовчки переносить на березень, тому звіряємо результат із введеним
+    const real = new Date(Date.UTC(y, month - 1, day)).toISOString().slice(0, 10);
+    if (real === date && date >= today) return date;
+  }
+  return null;
 }
 
 /** 9:05 або 9.05 → 09:05; null — такого часу не буває */
@@ -183,10 +186,8 @@ export function parseCustomOptions(raw) {
     .map((item) => splitEmoji(cut(item, 40), '✨'));
 }
 
-function formatDate(iso) {
-  const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  return m ? `${m[3]}.${m[2]}.${m[1]}` : iso;
-}
+/** 2026-12-26 → 26.12 */
+const dayMonth = (iso) => iso.slice(5).split('-').reverse().join('.');
 
 // ---------- Telegram ----------
 
@@ -197,7 +198,7 @@ const btn = (text, callback_data) => ({ text, callback_data });
 const escapeHtml = (raw) =>
   String(raw ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-async function tgCall(method, payload = {}, timeoutMs = 15_000) {
+async function tgCall(method, payload = {}, timeoutMs = 15_000, retries = 1) {
   try {
     const res = await fetch(`https://api.telegram.org/bot${TOKEN}/${method}`, {
       method: 'POST',
@@ -210,7 +211,10 @@ async function tgCall(method, payload = {}, timeoutMs = 15_000) {
     return data;
   } catch (err) {
     log(`[TG ${method}]`, err.message);
-    return { ok: false };
+    if (!retries) return { ok: false };
+    // Без повтору людина не побачила б наступного питання, і її відповідь записалася б не туди
+    await sleep(1000);
+    return tgCall(method, payload, timeoutMs, retries - 1);
   }
 }
 
@@ -218,24 +222,23 @@ const say = (chatId, text, extra) =>
   tgCall('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text, ...extra });
 
 async function sendMainMenu(chatId, user) {
-  const name = user?.first_name ? `, ${escapeHtml(user.first_name)}` : '';
   await say(
     chatId,
     [
-      `💌 <b>Привіт${name}!</b>`,
+      '💌 <b>Привіт!</b>',
       '',
-      'Збирай запрошення прямо тут у боті <b>або</b> у веб-конструкторі.',
+      'Створюй запрошення прямо тут, у боті, <b>або</b> у вебконструкторі.',
       '',
-      '<i>Кнопка «🎨 Веб-конструктор» унизу сама надсилає готове посилання в цей чат.</i>',
+      '<i>Кнопка «🎨 Вебконструктор» унизу сама надсилає готове посилання в цей чат.</i>',
       '',
       `Твій Chat ID: <code>${chatId}</code>`,
     ].join('\n'),
     {
       reply_markup: {
         inline_keyboard: [
-          [btn('✨ Зібрати запрошення в боті', 'wiz:start')],
+          [btn('✨ Створити запрошення в боті', 'wiz:start')],
           [btn('🍝 Вечеря', 'tpl:dinner'), btn('☕ Кава', 'tpl:coffee'), btn('🎬 Кіно', 'tpl:cinema')],
-          [{ text: '🎨 Відкрити Mini App-конструктор', web_app: { url: APP_URL } }],
+          [{ text: '🎨 Відкрити вебконструктор', web_app: { url: APP_URL } }],
         ],
       },
     },
@@ -246,7 +249,7 @@ async function sendMainMenu(chatId, user) {
   const url = user?.username ? `${APP_URL}/?u=${user.username}` : APP_URL;
   await say(chatId, '👇 Кнопка швидкого запуску конструктора:', {
     reply_markup: {
-      keyboard: [[{ text: '🎨 Веб-конструктор', web_app: { url } }], [{ text: NEW_INVITE_LABEL }]],
+      keyboard: [[{ text: '🎨 Вебконструктор', web_app: { url } }], [{ text: NEW_INVITE_LABEL }]],
       resize_keyboard: true,
       is_persistent: true,
     },
@@ -260,7 +263,7 @@ const PROMPTS = {
     [[btn('Пропустити ⏭️', 'skip:recipient')]],
   ],
   sender: ({ s }) => [
-    '<b>Крок 2/10 · Від кого запрошення?</b>\nНапиши своє імʼя або обери кнопку нижче.',
+    '<b>Крок 2/10 · Від кого запрошення?</b>\nНапиши своє імʼя або натисни кнопку нижче.',
     [[...(s ? [btn(`Я: ${s}`, 'skip:sender_keep')] : []), btn('Без підпису ⏭️', 'skip:sender_empty')]],
   ],
   question: () => [
@@ -268,7 +271,7 @@ const PROMPTS = {
     QUESTIONS.map((question, i) => [btn(question, `q:${i}`)]),
   ],
   media: () => [
-    '<b>Крок 4/10 · Екран запрошення</b>\nОбери анімацію чи картинку (або надішли пряме <code>https://</code> посилання на фото).',
+    '<b>Крок 4/10 · Екран запрошення</b>\nОбери анімацію чи картинку або надішли пряме посилання на фото (<code>https://…</code>).',
     [['vinyl', 'cd', 'cassette'], ['cats', 'hearts'], ['cinema', 'coffee']].map((row) =>
       row.map((key) => btn(MEDIA_OPTIONS[key].label, `med:${key}`)),
     ),
@@ -285,20 +288,24 @@ const PROMPTS = {
     [
       [btn('🌙 Прогулянка / Кіно / Десерт', 's2:walk')],
       [btn('💘 Жанр кіно', 's2:cinema'), btn('🌳 Маршрут', 's2:route')],
-      [btn('Без 2-го етапу ⏭️', 's2:none')],
+      [btn('Без другого етапу ⏭️', 's2:none')],
     ],
   ],
   date: () => [
-    `<b>Крок 7/10 · Дата побачення</b>\nОбери кнопку або напиши дату (наприклад: <code>${formatDate(futureDateIso(3))}</code>).`,
-    [['Сьогодні', 'Завтра'], ['+2 дні', '+3 дні']].map((row, r) =>
-      row.map((label, c) => {
-        const iso = futureDateIso(r * 2 + c);
-        return btn(`${label} (${formatDate(iso).slice(0, 5)})`, `dt:${iso}`);
+    `<b>Крок 7/10 · Дата побачення</b>\nНатисни кнопку або напиши дату (наприклад: <code>${dayMonth(futureDateIso(4))}</code>).`,
+    [
+      ['Сьогодні', 'Завтра'].map((label, days) => {
+        const iso = futureDateIso(days);
+        return btn(`${label} (${dayMonth(iso)})`, `dt:${iso}`);
       }),
-    ),
+      ...[2, 3].map((days) => {
+        const iso = futureDateIso(days);
+        return [btn(formatTicketDate(iso), `dt:${iso}`)];
+      }),
+    ],
   ],
   time: () => [
-    '<b>Крок 8/10 · Час зустрічі</b>\nОбери кнопку або напиши час (наприклад: <code>19:15</code>).',
+    '<b>Крок 8/10 · Час зустрічі</b>\nНатисни кнопку або напиши час (наприклад: <code>19:15</code>).',
     [['16:00', '18:00', '18:30'], ['19:30', '20:00', '21:00']].map((row) =>
       row.map((tm) => btn(tm, `tm:${tm}`)),
     ),
@@ -308,13 +315,13 @@ const PROMPTS = {
     [[btn('🌳 Парк у центрі', 'loc:park')]],
   ],
   theme: () => [
-    '<b>Крок 10/10 · Тема і кнопка «Ні»</b>\nОбери колір оформлення:',
+    '<b>Крок 10/10 · Оформлення</b>\nОбери колір:',
     [['rose', 'peach'], ['lavender', 'cream']].map((row) =>
       row.map((key) => btn(THEME_LABELS[key], `th:${key}`)),
     ),
   ],
   dodge: () => [
-    'Зробити так, щоб кнопка <b>«Подумаю» тікала</b> від курсора й пальця? 😉',
+    '<b>І останнє</b>\nЗробити так, щоб кнопка <b>«Подумаю» тікала</b> від курсора й пальця? 😉',
     [[btn('Так, нехай тікає! 😉', 'dg:1'), btn('Ні, звичайна', 'dg:0')]],
   ],
 };
@@ -332,9 +339,9 @@ function startWizard(state, chatId, user) {
 async function sendFinishedInvite(chatId, compact) {
   // ?d=, а не #hash: Telegram web_app перезаписує хеш своїм #tgWebAppData=...
   const webUrl = `${APP_URL}/?d=${encodeCompact(compact)}`;
-  const shareText = encodeURIComponent('Я підготував для тебе особливе запрошення 💌');
+  const shareText = encodeURIComponent('Маю для тебе особливе запрошення 💌');
   const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(webUrl)}&text=${shareText}`;
-  const when = [formatDate(compact.dt), compact.tm].filter(Boolean).join(', ');
+  const when = [compact.dt && formatTicketDate(compact.dt), compact.tm].filter(Boolean).join(', ');
 
   const sent = await say(
     chatId,
@@ -345,8 +352,8 @@ async function sendFinishedInvite(chatId, compact) {
       `Питання: <i>${escapeHtml(compact.q)}</i>`,
       when ? `📅 Коли: <b>${escapeHtml(when)}</b>` : null,
       compact.lo ? `📍 Місце: ${escapeHtml(compact.le)} <b>${escapeHtml(compact.lo)}</b>` : null,
-      `🎨 Тема: ${escapeHtml(THEME_LABELS[compact.th] ?? compact.th)}`,
-      `🏃 Кнопка «Ні»: ${compact.dg ? 'тікає 😉' : 'звичайна'}`,
+      `🎨 Колір: ${escapeHtml(THEME_LABELS[compact.th] ?? compact.th)}`,
+      `🏃 Кнопка «${escapeHtml(compact.nl || 'Подумаю')}»: ${compact.dg ? 'тікає 😉' : 'звичайна'}`,
       '',
       `<a href="${webUrl}">Відкрити запрошення 💌</a>`,
       `<code>${webUrl}</code>`,
@@ -361,7 +368,7 @@ async function sendFinishedInvite(chatId, compact) {
         inline_keyboard: [
           [{ text: '💌 Відкрити запрошення прямо тут', web_app: { url: webUrl } }],
           [{ text: '📤 Надіслати в чат Telegram', url: shareUrl }],
-          [btn('✨ Зібрати ще одне', 'wiz:start')],
+          [btn('✨ Створити ще одне', 'wiz:start')],
         ],
       },
     },
@@ -462,7 +469,7 @@ function applyText(session, text) {
       return null;
     case 'media':
       if (!/^https:\/\/\S+$/.test(text) || text.length > 280) {
-        return 'Обери кнопку або надішли пряме посилання на фото: починається з https:// і не довше 280 символів.';
+        return 'Натисни кнопку або надішли пряме посилання на фото: воно починається з https:// і не довше за 280 символів.';
       }
       Object.assign(draft, { mt: 'image', mu: text });
       session.step = 'stage1';
@@ -479,7 +486,7 @@ function applyText(session, text) {
     }
     case 'date': {
       const date = parseDate(text);
-      if (!date) return `Потрібна майбутня дата, наприклад ${formatDate(futureDateIso(3))}.`;
+      if (!date) return `Потрібна сьогоднішня або майбутня дата, наприклад ${dayMonth(futureDateIso(4))}.`;
       draft.dt = date;
       session.step = 'time';
       return null;
@@ -496,7 +503,7 @@ function applyText(session, text) {
       session.step = 'theme';
       return null;
     default:
-      return 'Тут потрібно обрати кнопку.';
+      return 'Тут потрібно натиснути кнопку.';
   }
 }
 
@@ -504,7 +511,7 @@ export async function handleMessage(state, msg) {
   if (msg.chat?.type !== 'private') return;
   const chatId = msg.chat.id;
 
-  // Веб-конструктор, відкритий кнопкою клавіатури, повертає готове запрошення сюди
+  // Вебконструктор, відкритий кнопкою клавіатури, повертає готове запрошення сюди
   if (msg.web_app_data) {
     const compact = parseWebAppData(msg.web_app_data.data);
     return compact
@@ -528,7 +535,7 @@ export async function handleMessage(state, msg) {
 
   const problem = text
     ? applyText(session, text)
-    : 'Фото, голосові й стікери сюди не додаються: напиши текстом або обери кнопку.';
+    : 'Фото, голосові й стікери сюди не додаються: напиши текстом або натисни кнопку.';
   if (problem) await say(chatId, problem);
   return sendStepPrompt(chatId, session);
 }
@@ -554,8 +561,8 @@ async function main() {
   await tgCall('setMyCommands', {
     commands: [
       { command: 'start', description: 'Головне меню та створення запрошення' },
-      { command: 'new', description: 'Зібрати нове запрошення прямо в боті' },
-      { command: 'cancel', description: 'Скасувати поточне створення' },
+      { command: 'new', description: 'Створити нове запрошення прямо в боті' },
+      { command: 'cancel', description: 'Скасувати створення запрошення' },
     ],
   });
   await tgCall('setChatMenuButton', {

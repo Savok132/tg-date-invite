@@ -233,7 +233,7 @@ export function MediaDisplay({ media, compact = false }: MediaDisplayProps) {
           ) : (
             <div className="circle-placeholder">
               <Video size={34} />
-              <span>Тут буде твій відео-кружок</span>
+              <span>Тут буде твій відеокружок</span>
             </div>
           )}
         </div>

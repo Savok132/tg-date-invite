@@ -241,7 +241,9 @@ export default {
             `Від: <b>${who}</b>`,
             `Подія: ${escapeHtml(record.invite.ticket?.title || record.invite.title || 'Побачення')}`,
             when ? `Коли: ${escapeHtml(when)}` : '',
-            entry.dodgeCount > 0 ? `Спроб натиснути «Ні»: <b>${entry.dodgeCount}</b> 😉` : '',
+            entry.dodgeCount > 0
+              ? `Спроб натиснути «${escapeHtml(record.invite.questionNoLabel || 'Подумаю')}»: <b>${entry.dodgeCount}</b> 😉`
+              : '',
             choicesHtml ? `\n<b>Обраний план:</b>\n${choicesHtml}` : '',
             entry.note ? `\n💬 <i>«${escapeHtml(entry.note)}»</i>` : '',
           ]

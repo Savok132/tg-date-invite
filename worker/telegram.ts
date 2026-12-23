@@ -98,7 +98,6 @@ export async function sendTelegramMessage(
 interface TelegramUpdate {
   message?: {
     chat?: { id: number };
-    from?: { id: number; first_name?: string };
     text?: string;
   };
 }
@@ -133,17 +132,16 @@ export async function handleTelegramWebhook(
   const origin = new URL(request.url).origin;
   const text = (msg.text || '').trim();
   const chatId = msg.chat.id;
-  const name = msg.from?.first_name ? `, ${escapeHtml(msg.from.first_name)}` : '';
 
   if (text.startsWith('/start') || text.startsWith('/new') || text.startsWith('/help')) {
     const reply = [
-      `💌 <b>Привіт${name}!</b>`,
+      '💌 <b>Привіт!</b>',
       '',
       `Це конструктор інтерактивних запрошень на побачення прямо в Telegram Web і на телефоні.`,
       '',
       `Твій <b>Telegram Chat ID</b> для сповіщень про відповіді: <code>${chatId}</code>`,
       '',
-      `Натисни кнопку нижче, щоб створити запрошення (із серцем, голосовим на вінілі/CD/касеті або кружком, кнопкою «Ні», яка тікає, планом побачення і принтером квитків)!`,
+      `Натисни кнопку нижче, щоб створити запрошення (із серцем, голосовим на вінілі/CD/касеті або кружком, кнопкою відмови, яка тікає, планом побачення й принтером квитків)!`,
     ].join('\n');
 
     await sendTelegramMessage(env.TELEGRAM_BOT_TOKEN, chatId, reply, {

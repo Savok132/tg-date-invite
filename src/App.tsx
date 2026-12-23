@@ -26,6 +26,7 @@ export function App() {
     senderUsername: getSenderUsername(),
   }));
   const [viewingInvite, setViewingInvite] = useState<InviteConfig | null>(null);
+  const [ownPreview, setOwnPreview] = useState(false);
   const [loadingInvite, setLoadingInvite] = useState(Boolean(inviteRef));
   const [serverConfig, setServerConfig] = useState<ServerConfig>(STATIC_CONFIG);
   const [savedList, setSavedList] = useState<SavedInviteMeta[]>(getSavedInvites);
@@ -49,6 +50,7 @@ export function App() {
   // Власний перегляд іде без id: інакше автор сам собі надіслав би відповідь «ТАК»
   const openPreview = (invite: InviteConfig) => {
     setViewingInvite({ ...invite, id: undefined });
+    setOwnPreview(true);
     setRoute('view');
   };
 
@@ -59,7 +61,7 @@ export function App() {
 
   if (route === 'view') {
     if (viewingInvite) {
-      return <InviteViewer invite={viewingInvite} onBackToCreator={backToCreator} />;
+      return <InviteViewer invite={viewingInvite} ownPreview={ownPreview} onBackToCreator={backToCreator} />;
     }
     return (
       <div

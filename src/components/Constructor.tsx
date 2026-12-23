@@ -67,8 +67,8 @@ const STUDIO_STEPS = [
 
 const THEME_OPTIONS: Array<{ id: InviteTheme; label: string; color: string }> = [
   { id: 'rose', label: 'Рожевий', color: 'linear-gradient(135deg, #ff7eb3, #ff4d8d)' },
-  { id: 'peach', label: 'Персик', color: 'linear-gradient(135deg, #ffb199, #ff7058)' },
-  { id: 'lavender', label: 'Лаванда', color: 'linear-gradient(135deg, #c4b5fd, #8b5cf6)' },
+  { id: 'peach', label: 'Персиковий', color: 'linear-gradient(135deg, #ffb199, #ff7058)' },
+  { id: 'lavender', label: 'Лавандовий', color: 'linear-gradient(135deg, #c4b5fd, #8b5cf6)' },
   { id: 'cream', label: 'Кремовий', color: 'linear-gradient(135deg, #f3d6c6, #e0527f)' },
 ];
 
@@ -306,7 +306,7 @@ export function Constructor({
       // Якщо конструктор відкрито кнопкою клавіатури бота, посилання одразу йде в чат
       onToast(
         sendDataToBot({ url: meta.shareUrl })
-          ? 'Посилання відправлено в чат з ботом! 💌'
+          ? 'Посилання відправлено в чат із ботом! 💌'
           : 'Запрошення створено! 🎉',
       );
     } catch (err) {
@@ -366,8 +366,8 @@ export function Constructor({
         {/* STEP 0: TEXTS & THEME */}
         {studioStep === 0 && (
           <div className="panel-card" key="step-0">
-            <h2 className="panel-title">Основні тексти і стиль</h2>
-            <p className="panel-sub">Обери готовий шаблон або впиши власні слова — справа одразу видно результат.</p>
+            <h2 className="panel-title">Основні тексти й стиль</h2>
+            <p className="panel-sub">Обери готовий шаблон або впиши власні слова: результат одразу видно в превʼю.</p>
 
             <div className="preset-strip">
               {createInvitePresets().map((p) => (
@@ -409,7 +409,7 @@ export function Constructor({
               </div>
 
               <label className="field">
-                <span className="field-label">Підказка на темному екрані з серцем</span>
+                <span className="field-label">Підказка на темному екрані із серцем</span>
                 <input
                   className="input"
                   value={invite.introHint}
@@ -437,7 +437,7 @@ export function Constructor({
 
               <div className="form-row-2">
                 <label className="field">
-                  <span className="field-label">Кнопка «Так»</span>
+                  <span className="field-label">Кнопка згоди</span>
                   <input
                     className="input"
                     value={invite.questionYesLabel}
@@ -445,7 +445,7 @@ export function Constructor({
                   />
                 </label>
                 <label className="field">
-                  <span className="field-label">Кнопка «Ні»</span>
+                  <span className="field-label">Кнопка відмови</span>
                   <input
                     className="input"
                     value={invite.questionNoLabel}
@@ -456,15 +456,15 @@ export function Constructor({
 
               <div className="toggle-row">
                 <div>
-                  <strong>Кнопка «Ні», яку не можна натиснути</strong>
-                  <small>Тікає від курсора і пальця, а котики обіймаються сильніше</small>
+                  <strong>Кнопка відмови, яку не можна натиснути</strong>
+                  <small>Тікає від курсора й пальця, а котики обіймаються сильніше</small>
                 </div>
                 <button
                   type="button"
                   className={`switch ${invite.dodgingNo ? 'on' : ''}`}
                   role="switch"
                   aria-checked={invite.dodgingNo}
-                  aria-label="Кнопка «Ні» тікає"
+                  aria-label="Кнопка відмови тікає"
                   onClick={() => update({ dodgingNo: !invite.dodgingNo })}
                 >
                   <span className="switch-knob" />
@@ -497,7 +497,7 @@ export function Constructor({
             <h2 className="panel-title">Налаштуй екран запрошення</h2>
             <p className="panel-sub">
               {canUpload
-                ? 'Обирай анімацію або додай своє фото, голосове чи відео-кружок.'
+                ? 'Обирай анімацію або додай своє фото, голосове чи відеокружок.'
                 : 'Обирай ілюстрацію або програвач із мелодією.'}
             </p>
 
@@ -665,7 +665,7 @@ export function Constructor({
             {!canUpload && (
               <div className="info-banner" style={{ marginTop: 14 }}>
                 Сайт працює без сервера, тому своє голосове чи відео додати не можна. Своє фото можна
-                додати в боті: на кроці 4 надішли йому пряме <code>https://</code> посилання на фото.
+                додати в боті: на кроці 4 надішли йому пряме посилання на фото (<code>https://…</code>).
               </div>
             )}
 
@@ -697,8 +697,8 @@ export function Constructor({
                     <Video size={24} color="var(--accent)" />
                     <div style={{ fontWeight: 800, fontSize: '0.9rem' }}>
                       {invite.media.url
-                        ? 'Відео-кружок додано! Перевір у превʼю'
-                        : 'Запиши відео-кружок з камери або завантаж MP4 / WebM'}
+                        ? 'Відеокружок додано! Перевір у превʼю'
+                        : 'Запиши відеокружок із камери або завантаж MP4 / WebM'}
                     </div>
                     <div className="upload-actions">
                       <button
@@ -740,7 +740,7 @@ export function Constructor({
         {studioStep === 2 && (
           <div className="panel-card" key="step-2">
             <h2 className="panel-title">Запропонуй план ідеального побачення</h2>
-            <p className="panel-sub">Кожен етап — це картка вибору. Усе обране потрапить на квиток і у відповідь тобі.</p>
+            <p className="panel-sub">Кожен етап — це картка вибору. Усе обране потрапить на квиток і в повідомлення тобі.</p>
 
             {invite.stages.map((stage, sIdx) => (
               <div className="stage-card" key={stage.id}>
@@ -780,7 +780,7 @@ export function Constructor({
                   <div className="option-row" key={opt.id}>
                     <input
                       className="input emoji-input"
-                      maxLength={4}
+                      maxLength={16}
                       value={opt.emoji}
                       onChange={(e) => updateOption(sIdx, oIdx, { emoji: e.target.value })}
                     />
@@ -897,7 +897,7 @@ export function Constructor({
                   <span className="field-label">Емодзі</span>
                   <input
                     className="input emoji-input"
-                    maxLength={4}
+                    maxLength={16}
                     value={invite.ticket.locationEmoji}
                     onChange={(e) => updateTicket({ locationEmoji: e.target.value })}
                   />
@@ -1066,13 +1066,13 @@ export function Constructor({
                 Запрошення готове!
               </h2>
               <p className="panel-sub" style={{ marginBottom: 0 }}>
-                Надішли це посилання у Telegram — воно відкриється прямо в Telegram Web і на телефоні.
+                Надішли це посилання в Telegram — воно відкриється прямо в Telegram Web і на телефоні.
               </p>
             </div>
 
             {publishedMeta.tgUrl && (
               <>
-                <div className="field-label">Telegram Mini App посилання (найкраще для Telegram)</div>
+                <div className="field-label">Посилання для Telegram (Mini App)</div>
                 <div className="share-box">
                   <span className="share-url">{publishedMeta.tgUrl}</span>
                   <button
@@ -1088,7 +1088,7 @@ export function Constructor({
             )}
 
             <div className="field-label" style={{ marginTop: 10 }}>
-              Веб-посилання (для браузера і Telegram Web)
+              Звичайне посилання (для браузера)
             </div>
             <div className="share-box">
               <span className="share-url">{publishedMeta.shareUrl}</span>
@@ -1109,7 +1109,7 @@ export function Constructor({
                 onClick={() => {
                   const target = publishedMeta.tgUrl || publishedMeta.shareUrl;
                   openExternalUrl(
-                    buildTelegramShareUrl(target, `Я підготував для тебе особливе запрошення 💌`),
+                    buildTelegramShareUrl(target, 'Маю для тебе особливе запрошення 💌'),
                   );
                 }}
               >

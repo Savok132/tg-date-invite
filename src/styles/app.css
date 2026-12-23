@@ -1,5 +1,6 @@
 /* App Shell */
 .app-shell {
+  min-height: 100vh;
   min-height: 100dvh;
   background: linear-gradient(160deg, var(--bg-top) 0%, var(--bg-bottom) 100%);
   display: flex;
@@ -648,6 +649,7 @@
 }
 
 .icon-btn {
+  flex-shrink: 0;
   width: 32px;
   height: 32px;
   border-radius: 10px;
@@ -779,7 +781,7 @@
 
 .preview-jump-bar {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   justify-content: center;
   gap: 4px;
   max-width: 376px;
@@ -804,6 +806,7 @@
 
 /* ==================== INVITE VIEWER ==================== */
 .viewer-fullscreen {
+  min-height: 100vh;
   min-height: 100dvh;
   width: 100%;
   display: flex;
@@ -1166,6 +1169,7 @@
 }
 
 .plan-check {
+  flex-shrink: 0;
   margin-left: auto;
   width: 24px;
   height: 24px;
@@ -1735,6 +1739,8 @@
   background: rgba(24, 28, 56, 0.56);
   backdrop-filter: blur(8px);
   display: grid;
+  /* Без minmax довге посилання розтягує вікно за край телефона */
+  grid-template-columns: minmax(0, 1fr);
   place-items: center;
   padding: 18px;
   z-index: 80;
@@ -1752,7 +1758,12 @@
   position: relative;
 }
 
+.modal-card .viewer-btn-row {
+  flex-wrap: wrap;
+}
+
 .modal-card .viewer-btn-row .btn {
+  flex: 1 1 auto;
   white-space: nowrap;
   font-size: 0.9rem;
 }
@@ -1853,6 +1864,8 @@
   position: fixed;
   bottom: 24px;
   left: 50%;
+  width: max-content;
+  max-width: calc(100% - 32px);
   transform: translateX(-50%);
   background: var(--navy);
   color: #fff;
@@ -1868,7 +1881,7 @@
 /* Responsive */
 @media (max-width: 940px) {
   .studio-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     padding: 16px 14px 48px;
   }
 
@@ -1902,7 +1915,14 @@
   }
 
   .skin-grid {
+    display: flex;
+    flex-wrap: wrap;
     gap: 6px;
+  }
+
+  .skin-card {
+    flex: 1 1 auto;
+    padding-inline: 2px;
   }
 
   .preset-img-grid {

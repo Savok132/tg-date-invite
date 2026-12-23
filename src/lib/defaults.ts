@@ -14,13 +14,13 @@ export function createDefaultInvite(): InviteConfig {
     title: 'Побачення',
     recipientName: '',
     senderName: '',
-    introHint: 'Натисни на серце — я дещо підготував для тебе',
-    cardPrompt: 'Я для тебе щось підготував. Хочеш дізнатись?',
+    introHint: 'Натисни на серце — на тебе чекає сюрприз',
+    cardPrompt: 'Маю для тебе дещо особливе. Хочеш дізнатися?',
     cardYesLabel: 'Так',
     cardNoLabel: 'Не знаю',
-    exitTitle: 'Почекай, ти дійсно хочеш піти?',
-    exitSubtitle: 'Я думав, у тебе як завжди багато справ… але це займе всього хвилинку',
-    exitStayLabel: 'Так, хочу',
+    exitTitle: 'Почекай, ти справді хочеш піти?',
+    exitSubtitle: 'Це займе лише хвилинку, а котики вже засумували',
+    exitStayLabel: 'Ні, залишаюся',
     questionText: 'Ти підеш зі мною на побачення?',
     questionYesLabel: 'Звісно',
     questionNoLabel: 'Подумаю',
@@ -60,7 +60,7 @@ export function createDefaultInvite(): InviteConfig {
       location: 'Парк у центрі',
       locationEmoji: '🌳',
       locationUrl: '',
-      note: 'Візьми з собою гарний настрій — решту я беру на себе!',
+      note: 'Візьми із собою гарний настрій — решту я беру на себе!',
     },
     theme: 'rose',
   };
@@ -73,7 +73,10 @@ export interface InvitePreset {
   patch: Partial<InviteConfig> & { stages?: InviteStage[] };
 }
 
-/** Функція, а не константа: дати рахуються в момент вибору шаблону */
+/**
+ * Функція, а не константа: дати рахуються в момент вибору шаблону.
+ * Назва квитка стоїть і після «твій квиток на», і окремо в календарі, тож має годитися для обох місць.
+ */
 export const createInvitePresets = (): InvitePreset[] => [
   {
     id: 'dinner',
@@ -82,7 +85,7 @@ export const createInvitePresets = (): InvitePreset[] => [
     patch: {
       title: 'Італійська вечеря',
       theme: 'rose',
-      questionText: 'Підемо зі мною на романтичну вечерю?',
+      questionText: 'Підеш зі мною на романтичну вечерю?',
       stages: [
         {
           id: 'food',
@@ -90,7 +93,7 @@ export const createInvitePresets = (): InvitePreset[] => [
           options: [
             { id: 'pasta', emoji: '🍝', label: 'Паста' },
             { id: 'pizza', emoji: '🍕', label: 'Піца' },
-            { id: 'wine', emoji: '🍷', label: 'Вино і закуски' },
+            { id: 'wine', emoji: '🍷', label: 'Вино й закуски' },
           ],
         },
         {
@@ -98,16 +101,16 @@ export const createInvitePresets = (): InvitePreset[] => [
           title: 'Як закінчимо вечір?',
           options: [
             { id: 'walk', emoji: '✨', label: 'Прогулянка містом' },
-            { id: 'dessert', emoji: '🍰', label: 'Тірамісу і кава' },
+            { id: 'dessert', emoji: '🍰', label: 'Тирамісу й кава' },
           ],
         },
       ],
       ticket: {
         header: 'твій квиток на',
-        title: 'Вечерю',
+        title: 'Романтичний вечір',
         date: futureDateIso(2),
         time: '19:30',
-        location: 'Затишна траторія',
+        location: 'Затишний ресторанчик',
         locationEmoji: '🕯️',
         note: 'Столик уже чекає на нас!',
       },
@@ -115,7 +118,7 @@ export const createInvitePresets = (): InvitePreset[] => [
   },
   {
     id: 'coffee',
-    label: 'Кава і парк',
+    label: 'Кава й парк',
     emoji: '☕',
     patch: {
       title: 'Кава та прогулянка',
@@ -124,7 +127,7 @@ export const createInvitePresets = (): InvitePreset[] => [
       stages: [
         {
           id: 'drink',
-          title: 'Що беремо з собою?',
+          title: 'Що беремо із собою?',
           options: [
             { id: 'latte', emoji: '☕', label: 'Лате' },
             { id: 'matcha', emoji: '🍵', label: 'Матча' },
@@ -143,7 +146,7 @@ export const createInvitePresets = (): InvitePreset[] => [
       ],
       ticket: {
         header: 'твій квиток на',
-        title: 'Прогулянку',
+        title: 'Побачення за кавою',
         date: futureDateIso(1),
         time: '16:00',
         location: 'Улюблена кавʼярня',
@@ -175,8 +178,8 @@ export const createInvitePresets = (): InvitePreset[] => [
           title: 'Які снеки взяти?',
           options: [
             { id: 'popcorn', emoji: '🍿', label: 'Карамельний попкорн' },
-            { id: 'pizza', emoji: '🍕', label: 'Піцу' },
-            { id: 'sweets', emoji: '🍓', label: 'Полуницю і солодощі' },
+            { id: 'pizza', emoji: '🍕', label: 'Піца' },
+            { id: 'sweets', emoji: '🍓', label: 'Полуниця й солодощі' },
           ],
         },
       ],
