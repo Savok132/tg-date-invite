@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 import {
   ArrowLeft,
   CalendarPlus,
@@ -48,6 +48,9 @@ interface InviteViewerProps {
   onBackToCreator?: () => void;
 }
 
+/** Стільки після появи екрана дотик ще може бути другою половиною подвійного */
+const DOUBLE_TAP_MS = 350;
+
 const BARCODE_WIDTHS = [3, 1, 2, 4, 1, 2, 1, 3, 2, 1, 4, 1, 2, 3, 1, 2, 2, 4, 1, 3, 1, 2, 1, 3, 2];
 
 const DODGE_SLOTS: Array<{ x: number; y: number }> = [
@@ -82,6 +85,7 @@ export function InviteViewer({
   const sentOnceRef = useRef(false);
   const advanceTimerRef = useRef<number | undefined>(undefined);
   const lastJumpSeqRef = useRef<number>(-1);
+  const shownAtRef = useRef(0);
 
   const burstSeq = useRef(0);
   const recipient = invite.recipientName || (previewMode || ownPreview ? '' : getTgUser()?.first_name);
@@ -100,6 +104,10 @@ export function InviteViewer({
     if (typeof jumpTarget.stageIndex === 'number') setStageIndex(jumpTarget.stageIndex);
     if (jumpTarget.step === 'ticket') setPrintKey((k) => k + 1);
   }, [jumpTarget]);
+
+  useLayoutEffect(() => {
+    shownAtRef.current = Date.now();
+  }, [step, stageIndex]);
 
   const triggerBurst = (x?: number, y?: number) => {
     burstSeq.current += 1;
@@ -147,6 +155,8 @@ export function InviteViewer({
   };
 
   const handleStageSelect = (stageId: string, stageTitle: string, optionId: string, emoji: string, label: string) => {
+    // Запізнілий другий дотик вибрав би за людину відповідь уже на наступному етапі
+    if (Date.now() - shownAtRef.current < DOUBLE_TAP_MS) return;
     hapticSelection();
     const updated = {
       ...choices,
