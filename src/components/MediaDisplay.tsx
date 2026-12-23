@@ -16,7 +16,7 @@ export function AudioSkinPreview({ theme, title }: { theme: AudioTheme; title?: 
       <div style={{ height: 78, width: '100%', display: 'grid', placeItems: 'center' }}>
         <div
           className="vinyl-disc playing"
-          style={{ width: 72, height: 72, animationPlayState: 'running', boxShadow: '0 8px 18px -6px rgba(15,16,28,0.45)' }}
+          style={{ width: 72, height: 72, animationPlayState: 'running', boxShadow: '0 8px 18px -8px rgba(74,59,71,0.45)' }}
         >
           <div className="vinyl-label" style={{ width: 28, height: 28 }}>
             <Heart size={12} fill="currentColor" />
@@ -124,18 +124,13 @@ export function MediaDisplay({ media, compact = false }: MediaDisplayProps) {
   }, [media.type, media.url, isPlaying]);
 
   if (media.type === 'image') {
+    if (!media.url) return <PresetArtwork preset={media.preset || 'cats'} compact={compact} />;
     return (
       <div
         className="media-photo-ring"
         style={compact ? { width: 148, height: 148 } : undefined}
       >
-        {media.url ? (
-          <img src={media.url} alt="Фото запрошення" className="media-photo-img" />
-        ) : (
-          <div className="media-photo-img" style={{ overflow: 'hidden' }}>
-            <PresetArtwork preset={media.preset || 'cats'} />
-          </div>
-        )}
+        <img src={media.url} alt="Фото запрошення" className="media-photo-img" />
       </div>
     );
   }
@@ -167,7 +162,7 @@ export function MediaDisplay({ media, compact = false }: MediaDisplayProps) {
             cx="106"
             cy="106"
             r={r}
-            stroke="rgba(255, 77, 141, 0.2)"
+            stroke="var(--accent-soft)"
             strokeWidth="5"
             fill="none"
           />
@@ -208,7 +203,7 @@ export function MediaDisplay({ media, compact = false }: MediaDisplayProps) {
                       width: 56,
                       height: 56,
                       borderRadius: '50%',
-                      background: 'rgba(255,77,141,0.9)',
+                      background: 'var(--candy-top)',
                       display: 'grid',
                       placeItems: 'center',
                       boxShadow: '0 8px 20px rgba(0,0,0,0.3)',
@@ -289,7 +284,7 @@ export function MediaDisplay({ media, compact = false }: MediaDisplayProps) {
           <svg className={`vinyl-arm ${isPlaying ? 'playing' : ''}`} viewBox="0 0 54 82" fill="none">
             <circle cx="42" cy="10" r="8" fill="#d7d9e4" stroke="#9aa0b8" strokeWidth="2" />
             <path d="M42 12 L24 58 L18 68" stroke="#c3c7d6" strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round" />
-            <rect x="11" y="64" width="12" height="10" rx="3" transform="rotate(-24 17 69)" fill="#ff4d8d" />
+            <rect x="11" y="64" width="12" height="10" rx="3" transform="rotate(-24 17 69)" fill="var(--accent)" />
           </svg>
         </div>
       )}

@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import {
   ArrowLeft,
-  ArrowUp,
   CalendarPlus,
   Check,
   Clock,
@@ -25,8 +24,9 @@ import {
   openExternalUrl,
 } from '../lib/telegram';
 import { submitInviteResponse } from '../lib/api';
+import { FloatingHeartsBg, IntroBg } from './Backgrounds';
 import { CatsIllustration } from './CatsIllustration';
-import { FloatingHeartsBg, PixelHeartsBg } from './PixelHeartsBg';
+import { CatSticker, PawPrint } from './CatSticker';
 import { HeartBurst, type BurstEvent } from './HeartBurst';
 import { MediaDisplay } from './MediaDisplay';
 
@@ -222,10 +222,10 @@ export function InviteViewer({
     >
       <HeartBurst event={burst} />
 
-      {/* SCREEN 1: Dark navy pixel heart intro */}
+      {/* SCREEN 1: cats holding the heart to tap */}
       {step === 'intro' && (
         <div className="intro-screen">
-          <PixelHeartsBg />
+          <IntroBg />
           <div className="intro-content">
             <span className="intro-badge">{forWhom || 'Особливе запрошення'}</span>
             <button
@@ -238,28 +238,7 @@ export function InviteViewer({
                 window.setTimeout(() => goStep('card'), 220);
               }}
             >
-              <svg
-                className="intro-heart-svg"
-                width="148"
-                height="136"
-                viewBox="0 0 148 136"
-                fill="none"
-              >
-                <defs>
-                  <linearGradient id="introHeartGrad" x1="0" y1="0" x2="148" y2="136" gradientUnits="userSpaceOnUse">
-                    <stop stopColor="#ff74aa" />
-                    <stop offset="1" stopColor="#ff2e7a" />
-                  </linearGradient>
-                </defs>
-                <path
-                  d="M74 128C74 128 12 89 12 43C12 20 30 6 49 6C61 6 70 13 74 22C78 13 87 6 99 6C118 6 136 20 136 43C136 89 74 128 74 128Z"
-                  fill="url(#introHeartGrad)"
-                />
-                <ellipse cx="44" cy="30" rx="12" ry="6" transform="rotate(-28 44 30)" fill="rgba(255,255,255,0.34)" />
-              </svg>
-              <div className="intro-arrow">
-                <ArrowUp size={36} strokeWidth={3} />
-              </div>
+              <CatSticker id="intro" size={previewMode ? 226 : 262} />
             </button>
             <p className="intro-hint">{invite.introHint}</p>
           </div>
@@ -431,8 +410,8 @@ export function InviteViewer({
                   <div className="progress-track" style={{ margin: '2px 0 4px' }}>
                     <div className="progress-dashed">
                       <div className="progress-fill" style={{ width: `${stageProgress}%` }} />
-                      <div className="progress-heart" style={{ left: `${stageProgress}%` }}>
-                        <Heart size={12} fill="currentColor" />
+                      <div className="progress-paw" style={{ left: `${stageProgress}%` }}>
+                        <PawPrint size={15} />
                       </div>
                     </div>
                   </div>
@@ -454,7 +433,7 @@ export function InviteViewer({
                       >
                         <span className="plan-emoji">{opt.emoji || '✨'}</span>
                         <span>{opt.label}</span>
-                        <span className="plan-check">{isSelected && <Check size={14} strokeWidth={3} />}</span>
+                        <span className="plan-check">{isSelected && <PawPrint size={16} />}</span>
                       </button>
                     );
                   })}
@@ -479,6 +458,13 @@ export function InviteViewer({
             {step === 'ticket' && (
               <div className="printer-wrap">
                 <div className="printer-head">
+                  {[0, 1].map((i) => (
+                    <svg key={i} className="printer-ear" width="36" height="30" viewBox="0 0 36 30" aria-hidden="true">
+                      <path d="M3 30 2 7Q2 0 8 3L36 21v9Z" fill="#fff" />
+                      <path d="M2.5 19 2 7Q2 0 8 3L33 19" fill="none" stroke="var(--accent-glow)" strokeWidth="1.5" />
+                      <path d="M9 19 8.5 11 21 19Z" fill="var(--candy-bottom)" />
+                    </svg>
+                  ))}
                   <div className="printer-top-row">
                     <span>Принтер квитків</span>
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -491,8 +477,8 @@ export function InviteViewer({
 
                 <div className="ticket-viewport">
                   <div className="ticket-paper" key={printKey}>
-                    <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 4 }}>
-                      <Heart size={20} fill="currentColor" />
+                    <div className="ticket-sticker">
+                      <CatSticker id={invite.media.preset || 'cats'} size={72} />
                     </div>
                     <div className="ticket-script">{ticket.header || 'твій квиток на'}</div>
                     <div className="ticket-title">{ticket.title || 'Побачення'}</div>
@@ -529,7 +515,7 @@ export function InviteViewer({
                     <div className="ticket-tear" />
 
                     <div className="ticket-barcode-box">
-                      <svg width="180" height="32" viewBox="0 0 180 32" fill="#242136" aria-hidden="true">
+                      <svg width="180" height="32" viewBox="0 0 180 32" fill="var(--on-accent)" aria-hidden="true">
                         {(() => {
                           let x = 6;
                           return BARCODE_WIDTHS.map((w, i) => {
@@ -581,7 +567,7 @@ export function InviteViewer({
                     <div style={{ display: 'flex', gap: 6 }}>
                       <input
                         className="input"
-                        style={{ background: 'rgba(255,255,255,0.9)', padding: '9px 12px', fontSize: '0.84rem' }}
+                        style={{ padding: '9px 12px', fontSize: '0.84rem' }}
                         placeholder="Побажання чи коментар (необовʼязково)"
                         maxLength={400}
                         value={guestNote}
@@ -590,7 +576,7 @@ export function InviteViewer({
                       {!needsReply && guestNote.trim() && (
                         <button
                           type="button"
-                          className="btn btn-dark btn-sm"
+                          className="btn btn-primary btn-sm"
                           disabled={responseStatus === 'sending'}
                           onClick={async () => {
                             if (!(await sendResponse(orderedChoices))) return;
@@ -628,7 +614,7 @@ export function InviteViewer({
                     <div className="viewer-btn-row" style={{ animation: 'popIn 0.2s ease' }}>
                       <button
                         type="button"
-                        className="btn btn-dark btn-sm"
+                        className="btn btn-secondary btn-sm"
                         onClick={() => {
                           downloadIcsFile(invite, orderedChoices);
                           hapticSuccess();

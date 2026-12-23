@@ -15,7 +15,6 @@ import {
   Check,
   Copy,
   ExternalLink,
-  Heart,
   Image as ImageIcon,
   Mic,
   Plus,
@@ -31,16 +30,18 @@ import type {
   AudioTheme,
   InviteConfig,
   InviteStage,
-  InviteTheme,
   MediaType,
   SavedInviteMeta,
   ServerConfig,
 } from '../types/invite';
-import { createInvitePresets, futureDateIso } from '../lib/defaults';
+import { futureDateIso } from '../lib/defaults';
+import { suggestEmoji } from '../lib/emoji';
 import { makeId, formatDuration } from '../lib/id';
+import { applyTemplate, STICKERS, TEMPLATES, THEMES } from '../lib/library';
 import { compressImageFile, pickSupportedMimeType } from '../lib/media';
 import { publishInvite, uploadMediaFile } from '../lib/api';
 import { buildTelegramShareUrl, getTgUser, openExternalUrl, sendDataToBot } from '../lib/telegram';
+import { CatSticker, PawPrint } from './CatSticker';
 import { AudioSkinPreview } from './MediaDisplay';
 import { InviteViewer, type ViewerJumpTarget, type ViewerStep } from './InviteViewer';
 
@@ -64,28 +65,14 @@ const STUDIO_STEPS = [
   { id: 3, label: 'Квиток', emoji: '🎟️' },
 ] as const;
 
-const THEME_OPTIONS: Array<{ id: InviteTheme; label: string; color: string }> = [
-  { id: 'rose', label: 'Рожевий', color: 'linear-gradient(135deg, #ff7eb3, #ff4d8d)' },
-  { id: 'peach', label: 'Персиковий', color: 'linear-gradient(135deg, #ffb199, #ff7058)' },
-  { id: 'lavender', label: 'Лавандовий', color: 'linear-gradient(135deg, #c4b5fd, #8b5cf6)' },
-  { id: 'cream', label: 'Кремовий', color: 'linear-gradient(135deg, #f3d6c6, #e0527f)' },
-];
-
 const AUDIO_SKINS: Array<{ id: AudioTheme; label: string }> = [
   { id: 'vinyl', label: 'Вініл' },
   { id: 'cd', label: 'CD-диск' },
   { id: 'cassette', label: 'Касета' },
 ];
 
-const IMAGE_PRESETS: Array<{ id: string; label: string; emoji: string }> = [
-  { id: 'cats', label: 'Котики', emoji: '🐱' },
-  { id: 'couple-hearts', label: 'Листівка', emoji: '💌' },
-  { id: 'cinema', label: 'Кіно', emoji: '🎬' },
-  { id: 'coffee', label: 'Кава', emoji: '☕' },
-];
-
 const MEDIA_TABS: Array<{ id: MediaType; label: string; icon: ReactNode }> = [
-  { id: 'image', label: 'Зображення', icon: <ImageIcon size={16} /> },
+  { id: 'image', label: 'Картинка', icon: <ImageIcon size={16} /> },
   { id: 'voice', label: 'Голосове', icon: <Mic size={16} /> },
   { id: 'circle', label: 'Кружок', icon: <Video size={16} /> },
 ];
@@ -341,8 +328,8 @@ export function Constructor({
           <div className="progress-track">
             <div className="progress-dashed">
               <div className="progress-fill" style={{ width: `${progressPct}%` }} />
-              <div className="progress-heart" style={{ left: `${progressPct}%` }}>
-                <Heart size={12} fill="currentColor" />
+              <div className="progress-paw" style={{ left: `${progressPct}%` }}>
+                <PawPrint size={15} />
               </div>
             </div>
           </div>
@@ -369,18 +356,18 @@ export function Constructor({
             <p className="panel-sub">Обери готовий шаблон або впиши власні слова: результат одразу видно в превʼю.</p>
 
             <div className="preset-strip">
-              {createInvitePresets().map((p) => (
+              {TEMPLATES.map((t) => (
                 <button
-                  key={p.id}
+                  key={t.id}
                   type="button"
                   className="preset-chip"
                   onClick={() => {
-                    update(p.patch);
-                    onToast(`Застосовано шаблон «${p.label}»`);
+                    onChange((cur) => applyTemplate(cur, t));
+                    onToast(`Застосовано шаблон «${t.label}»`);
                   }}
                 >
-                  <span>{p.emoji}</span>
-                  <span>{p.label}</span>
+                  <span>{suggestEmoji(t.label)}</span>
+                  <span>{t.label}</span>
                 </button>
               ))}
             </div>
@@ -408,7 +395,7 @@ export function Constructor({
               </div>
 
               <label className="field">
-                <span className="field-label">Підказка на темному екрані із серцем</span>
+                <span className="field-label">Підказка під серцем на першому екрані</span>
                 <input
                   className="input"
                   value={invite.introHint}
@@ -473,14 +460,16 @@ export function Constructor({
               <div className="field">
                 <span className="field-label">Кольорова тема</span>
                 <div className="theme-grid">
-                  {THEME_OPTIONS.map((t) => (
+                  {THEMES.map((t) => (
                     <button
                       key={t.id}
                       type="button"
+                      data-theme={t.id}
                       className={`theme-swatch ${invite.theme === t.id ? 'active' : ''}`}
+                      aria-pressed={invite.theme === t.id}
                       onClick={() => update({ theme: t.id })}
                     >
-                      <span className="swatch-dot" style={{ background: t.color }} />
+                      <span className="swatch-dot" />
                       <span>{t.label}</span>
                     </button>
                   ))}
@@ -496,8 +485,8 @@ export function Constructor({
             <h2 className="panel-title">Налаштуй екран запрошення</h2>
             <p className="panel-sub">
               {canUpload
-                ? 'Обирай анімацію або додай своє фото, голосове чи відеокружок.'
-                : 'Обирай ілюстрацію або програвач із мелодією.'}
+                ? 'Обери наліпку або додай своє фото, голосове чи відеокружок.'
+                : 'Обери наліпку з котиками або програвач із мелодією.'}
             </p>
 
             <div className="segmented">
@@ -513,7 +502,7 @@ export function Constructor({
                   }}
                 >
                   {tab.icon}
-                  <span>{tab.label}</span>
+                  <span>{tab.id === 'voice' && !canUpload ? 'Мелодія' : tab.label}</span>
                 </button>
               ))}
             </div>
@@ -521,7 +510,7 @@ export function Constructor({
             {invite.media.type === 'image' && (
               <div className="form-grid">
                 <div className="preset-img-grid">
-                  {IMAGE_PRESETS.map((p) => (
+                  {STICKERS.map((p) => (
                     <button
                       key={p.id}
                       type="button"
@@ -530,7 +519,7 @@ export function Constructor({
                       }`}
                       onClick={() => updateMedia({ url: undefined, preset: p.id })}
                     >
-                      <span style={{ fontSize: '1.6rem' }}>{p.emoji}</span>
+                      <CatSticker id={p.id} size={76} />
                       <span>{p.label}</span>
                     </button>
                   ))}
@@ -612,7 +601,7 @@ export function Constructor({
                           <span className="rec-dot" />
                           Запис… {formatDuration(recSec)}
                         </span>
-                        <button type="button" className="btn btn-dark btn-sm" onClick={stopRecording}>
+                        <button type="button" className="btn btn-primary btn-sm" onClick={stopRecording}>
                           <Square size={14} fill="currentColor" />
                           Зупинити й зберегти
                         </button>
@@ -686,7 +675,7 @@ export function Constructor({
                       <span className="rec-dot" />
                       Кружок… {formatDuration(recSec)} / {formatDuration(MAX_CIRCLE_SEC)}
                     </span>
-                    <button type="button" className="btn btn-dark btn-sm" onClick={stopRecording}>
+                    <button type="button" className="btn btn-primary btn-sm" onClick={stopRecording}>
                       <Square size={14} fill="currentColor" />
                       Зупинити й зберегти
                     </button>
@@ -1005,7 +994,7 @@ export function Constructor({
               <ArrowRight size={17} />
             </button>
           ) : (
-            <button type="button" className="btn btn-dark" onClick={() => onOpenViewer(invite)}>
+            <button type="button" className="btn btn-primary" onClick={() => onOpenViewer(invite)}>
               <ExternalLink size={16} />
               На весь екран
             </button>
@@ -1017,7 +1006,7 @@ export function Constructor({
       <aside className="preview-col">
         <div className="preview-label">
           <span>Живе превʼю Mini App</span>
-          <span style={{ color: 'var(--accent-strong)' }}>інтерактивне ✨</span>
+          <span style={{ color: 'var(--on-bg-accent, var(--accent-strong))' }}>інтерактивне ✨</span>
         </div>
 
         <div className="iphone-frame" data-theme={invite.theme}>
@@ -1060,7 +1049,9 @@ export function Constructor({
             </button>
 
             <div style={{ textAlign: 'center', marginBottom: 16 }}>
-              <div style={{ fontSize: '2.5rem', marginBottom: 6 }}>💌</div>
+              <div style={{ display: 'grid', placeItems: 'center', marginBottom: 6 }}>
+                <CatSticker id="couple-hearts" size={96} />
+              </div>
               <h2 className="panel-title" style={{ fontSize: '1.35rem' }}>
                 Запрошення готове!
               </h2>
@@ -1117,7 +1108,7 @@ export function Constructor({
               </button>
               <button
                 type="button"
-                className="btn btn-dark"
+                className="btn btn-secondary"
                 onClick={() => onOpenViewer(publishedMeta.invite)}
               >
                 Відкрити

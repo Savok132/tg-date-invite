@@ -63,8 +63,8 @@ export function initTelegramApp(): void {
     tg.ready();
     tg.expand();
     if (isInsideTelegram()) {
-      tg.setHeaderColor?.('#fff5f9');
-      tg.setBackgroundColor?.('#fff5f9');
+      tg.setHeaderColor?.('#fff8fb');
+      tg.setBackgroundColor?.('#fff8fb');
     }
   } catch {
     // Ігноруємо помилки у старих клієнтах Telegram

@@ -51,6 +51,7 @@ export const STICKERS = [
   { id: 'walk', label: 'Прогулянка' },
   { id: 'skates', label: 'Ковзанка' },
   { id: 'home', label: 'Затишок' },
+  { id: 'stars', label: 'Зорі' },
   { id: 'xmas', label: 'Різдво' },
   { id: 'birthday', label: 'Свято' },
 ];

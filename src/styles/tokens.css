@@ -2,79 +2,129 @@
   --font-sans: 'Nunito', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --font-script: 'Caveat', 'Segoe Script', cursive;
 
-  --navy: #181c38;
-  --navy-soft: #262b52;
-  --ink: #242136;
-  --ink-muted: #6c6782;
-  --surface: #ffffff;
-  --surface-soft: #fff6f9;
-  --line: rgba(36, 33, 54, 0.09);
+  --ink: #4a3b47;
+  --ink-muted: #6f5d69;
+  --line: rgba(74, 59, 71, 0.1);
 
-  /* Default Rose theme */
-  --accent: #ff4d8d;
-  --accent-strong: #e93275;
-  --accent-soft: #ffe3ee;
-  --accent-pale: #fff0f6;
-  --accent-glow: rgba(255, 77, 141, 0.36);
-  --bg-top: #fff5f9;
-  --bg-bottom: #ffdce9;
-  --ticket-top: #ff8fb8;
-  --ticket-bottom: #ff629d;
-  --ticket-ink: #ffffff;
-  --btn-secondary-bg: #f6e7ee;
-  --btn-secondary-ink: #5a4253;
-
-  --radius-sm: 12px;
   --radius-md: 18px;
   --radius-lg: 26px;
-  --radius-xl: 32px;
   --radius-pill: 999px;
 
-  --shadow-card: 0 20px 50px -20px rgba(45, 19, 44, 0.2), 0 6px 18px -10px rgba(45, 19, 44, 0.08);
-  --shadow-btn: 0 12px 24px -10px var(--accent-glow);
-  --shadow-soft: 0 6px 20px -8px rgba(24, 28, 56, 0.14);
+  --shadow-card: 0 20px 50px -22px rgba(74, 59, 71, 0.26), 0 6px 18px -12px rgba(74, 59, 71, 0.12);
+  --shadow-soft: 0 6px 20px -10px rgba(74, 59, 71, 0.2);
+}
+
+/*
+ * Кожна тема — той самий рецепт пастелі. candy — заливка кнопок і квитка, on-accent — темний
+ * текст на ній: білий на пастелі не прочитати. accent лише для рамок і сердечок, текст — accent-strong.
+ */
+:root,
+[data-theme='rose'] {
+  --accent: #f194b3;
+  --accent-strong: #ab3a63;
+  --accent-soft: #fde1ea;
+  --accent-pale: #fff3f7;
+  --accent-glow: rgba(241, 148, 179, 0.45);
+  --bg-top: #fff8fb;
+  --bg-bottom: #fde3ed;
+  --candy-top: #ffd0df;
+  --candy-bottom: #f8adc6;
+  --on-accent: #5a2c40;
 }
 
 [data-theme='peach'] {
-  --accent: #ff7058;
-  --accent-strong: #e8553d;
-  --accent-soft: #ffe7df;
-  --accent-pale: #fff4ef;
-  --accent-glow: rgba(255, 112, 88, 0.34);
-  --bg-top: #fff8f4;
-  --bg-bottom: #ffe1d4;
-  --ticket-top: #ffa58d;
-  --ticket-bottom: #ff7d61;
-  --btn-secondary-bg: #f7eae4;
-  --btn-secondary-ink: #5e443b;
+  --accent: #f3a589;
+  --accent-strong: #a34724;
+  --accent-soft: #fee3d8;
+  --accent-pale: #fff5f0;
+  --accent-glow: rgba(243, 165, 137, 0.45);
+  --bg-top: #fffaf6;
+  --bg-bottom: #fee5d8;
+  --candy-top: #ffd6c4;
+  --candy-bottom: #f8b698;
+  --on-accent: #5c3322;
+}
+
+[data-theme='vanilla'] {
+  --accent: #e8bd5c;
+  --accent-strong: #7d5a10;
+  --accent-soft: #fceecb;
+  --accent-pale: #fffaec;
+  --accent-glow: rgba(232, 189, 92, 0.42);
+  --bg-top: #fffdf5;
+  --bg-bottom: #fdf0cd;
+  --candy-top: #fdeab6;
+  --candy-bottom: #f4d285;
+  --on-accent: #54400f;
+}
+
+[data-theme='mint'] {
+  --accent: #82c9ac;
+  --accent-strong: #286b50;
+  --accent-soft: #d8f1e6;
+  --accent-pale: #f1fbf6;
+  --accent-glow: rgba(130, 201, 172, 0.42);
+  --bg-top: #f8fdfa;
+  --bg-bottom: #d9f1e6;
+  --candy-top: #c9eede;
+  --candy-bottom: #9cd9bf;
+  --on-accent: #1f4a3a;
+}
+
+[data-theme='winter'] {
+  --accent: #8abde4;
+  --accent-strong: #2f6590;
+  --accent-soft: #dbedfa;
+  --accent-pale: #f2f9fe;
+  --accent-glow: rgba(138, 189, 228, 0.42);
+  --bg-top: #f8fcff;
+  --bg-bottom: #daecfa;
+  --candy-top: #cfe7f9;
+  --candy-bottom: #a3ceee;
+  --on-accent: #213f58;
 }
 
 [data-theme='lavender'] {
-  --accent: #8b5cf6;
-  --accent-strong: #7340e8;
-  --accent-soft: #ede6ff;
-  --accent-pale: #f5f1ff;
-  --accent-glow: rgba(139, 92, 246, 0.34);
-  --bg-top: #f8f5ff;
-  --bg-bottom: #e7ddff;
-  --ticket-top: #b392ff;
-  --ticket-bottom: #8e63f7;
-  --btn-secondary-bg: #ece7f7;
-  --btn-secondary-ink: #463a64;
+  --accent: #b39de8;
+  --accent-strong: #6448a8;
+  --accent-soft: #e9e1fb;
+  --accent-pale: #f7f4ff;
+  --accent-glow: rgba(179, 157, 232, 0.42);
+  --bg-top: #fbf9ff;
+  --bg-bottom: #e8dffb;
+  --candy-top: #dfd4fa;
+  --candy-bottom: #c0aef0;
+  --on-accent: #3a2a66;
 }
 
 [data-theme='cream'] {
-  --accent: #e0527f;
-  --accent-strong: #c83a68;
-  --accent-soft: #f7e4e8;
-  --accent-pale: #fdf6f2;
-  --accent-glow: rgba(224, 82, 127, 0.28);
-  --bg-top: #fffaf4;
-  --bg-bottom: #f6e7de;
-  --ticket-top: #e89bb0;
-  --ticket-bottom: #d86c8b;
-  --btn-secondary-bg: #f1e6e1;
-  --btn-secondary-ink: #594446;
+  --accent: #d6ae8d;
+  --accent-strong: #855735;
+  --accent-soft: #f4e6d8;
+  --accent-pale: #fcf7f1;
+  --accent-glow: rgba(214, 174, 141, 0.42);
+  --bg-top: #fffcf8;
+  --bg-bottom: #f5e8da;
+  --candy-top: #f1ddc9;
+  --candy-bottom: #e0c0a2;
+  --on-accent: #4f3724;
+}
+
+/* Картки лишаються світлими, тому для тексту просто на тлі тут окремі on-bg */
+[data-theme='night'] {
+  --accent: #b9a7ee;
+  --accent-strong: #5f49a6;
+  --accent-soft: #e6dffa;
+  --accent-pale: #f6f3ff;
+  --accent-glow: rgba(185, 167, 238, 0.4);
+  --bg-top: #3a3a5e;
+  --bg-bottom: #5b4f80;
+  --candy-top: #d9cdf8;
+  --candy-bottom: #b5a2ea;
+  --on-accent: #2f2456;
+  --on-bg: #fbf8ff;
+  --on-bg-muted: #ddd5f3;
+  --on-bg-accent: #ffd3e4;
 }
 
 *,

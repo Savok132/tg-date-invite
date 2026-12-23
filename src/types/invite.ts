@@ -45,7 +45,7 @@ export interface InviteConfig {
   recipientName: string;
   senderName: string;
   senderUsername?: string;
-  /** Екран 1: темний інтро з великим серцем */
+  /** Екран 1: котики тримають серце, а під ним підказка */
   introHint: string;
   /** Екран 2: персональна картка з медіа */
   cardPrompt: string;

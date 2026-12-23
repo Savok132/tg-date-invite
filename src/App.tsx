@@ -10,6 +10,8 @@ import {
   STATIC_CONFIG,
 } from './lib/api';
 import { getSenderUsername, getTgUser, initTelegramApp } from './lib/telegram';
+import { CatsIllustration } from './components/CatsIllustration';
+import { PawPrint } from './components/CatSticker';
 import { Constructor } from './components/Constructor';
 import { InviteViewer } from './components/InviteViewer';
 import { MyInvites } from './components/MyInvites';
@@ -81,7 +83,7 @@ export function App() {
           </>
         ) : (
           <>
-            <div style={{ fontSize: '3rem' }}>💔</div>
+            <CatsIllustration sad size={190} />
             <p style={{ fontWeight: 800, margin: '12px 0 20px', maxWidth: 360 }}>
               Не вдалося відкрити запрошення. Можливо, посилання скопійоване не повністю, запрошення
               видалене або браузер застарів: онови його чи відкрий посилання на іншому пристрої.
@@ -100,7 +102,7 @@ export function App() {
       <header className="topbar">
         <button type="button" className="brand" onClick={() => setRoute('create')}>
           <span className="brand-badge">
-            <Heart size={18} fill="currentColor" />
+            <PawPrint size={21} />
           </span>
           <span>
             Invite<span className="brand-accent">TG</span>

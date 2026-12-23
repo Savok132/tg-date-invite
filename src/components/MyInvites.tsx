@@ -4,6 +4,7 @@ import type { InviteConfig, InviteResponse, SavedInviteMeta } from '../types/inv
 import { deleteSavedInvite, fetchInviteResponses } from '../lib/api';
 import { formatTicketDate } from '../lib/id';
 import { buildTelegramShareUrl, openExternalUrl } from '../lib/telegram';
+import { CatSticker } from './CatSticker';
 
 interface MyInvitesProps {
   items: SavedInviteMeta[];
@@ -64,7 +65,7 @@ export function MyInvites({
       >
         <div>
           <h1 className="studio-title">Мої запрошення</h1>
-          <p className="panel-sub" style={{ marginBottom: 0 }}>
+          <p className="panel-sub" style={{ marginBottom: 0, color: 'var(--on-bg-muted, var(--ink-muted))' }}>
             Тут зберігаються запрошення, створені на цьому пристрої.
           </p>
         </div>
@@ -78,7 +79,9 @@ export function MyInvites({
 
       {items.length === 0 ? (
         <div className="empty-state">
-          <div style={{ fontSize: '3rem', marginBottom: 8 }}>💌</div>
+          <div style={{ display: 'grid', placeItems: 'center', marginBottom: 8 }}>
+            <CatSticker id="couple-hearts" size={132} />
+          </div>
           <h2 className="panel-title">Поки що немає запрошень</h2>
           <p className="panel-sub">Створи перше за кілька хвилин у конструкторі й відправ у Telegram!</p>
           <button type="button" className="btn btn-primary" onClick={onCreateNew}>
