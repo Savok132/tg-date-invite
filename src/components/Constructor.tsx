@@ -1,50 +1,78 @@
-import { useEffect, useRef, useState, type ChangeEvent } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type Dispatch,
+  type ReactNode,
+  type SetStateAction,
+} from 'react';
 import {
   ArrowDown,
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  ArrowUpDown,
   Check,
+  ChevronDown,
   Copy,
   ExternalLink,
-  Heart,
   Image as ImageIcon,
   Mic,
-  Plus,
   Send,
+  Smile,
   Sparkles,
   Square,
-  Trash2,
   Upload,
   Video,
   X,
 } from 'lucide-react';
 import type {
   AudioTheme,
-  ImagePreset,
   InviteConfig,
   InviteStage,
-  InviteTheme,
   MediaType,
   SavedInviteMeta,
   ServerConfig,
+  StageOption,
 } from '../types/invite';
-import { INVITE_PRESETS } from '../lib/defaults';
-import { makeId, formatDuration } from '../lib/id';
+import { fitsLink } from '../lib/codec';
+import { futureDateIso, MAX_EXTRA_DATES } from '../lib/defaults';
+import { followText, isEmoji, suggestEmoji } from '../lib/emoji';
+import { formatDuration, isIsoDate, mapSearchUrl } from '../lib/id';
+import {
+  applyTemplate,
+  findSet,
+  MAX_OPTIONS,
+  newOption,
+  newStage,
+  QUESTIONS,
+  STAGE_SETS,
+  START_OPTIONS,
+  STICKERS,
+  TEMPLATES,
+  THEMES,
+} from '../lib/library';
 import { compressImageFile, pickSupportedMimeType } from '../lib/media';
-import { publishInvite, uploadMediaFile } from '../lib/api';
-import { buildTelegramShareUrl, getTgUser, openExternalUrl, sendDataToBot } from '../lib/telegram';
+import { freshDraft, publishInvite, uploadMediaFile } from '../lib/api';
+import { buildTelegramShareUrl, copyText, getTgUser, openExternalUrl, sendDataToBot } from '../lib/telegram';
+import { CatSticker, PawPrint } from './CatSticker';
+import { EmojiPicker, type PickerRequest } from './EmojiPicker';
 import { AudioSkinPreview } from './MediaDisplay';
 import { InviteViewer, type ViewerJumpTarget, type ViewerStep } from './InviteViewer';
 
 interface ConstructorProps {
   invite: InviteConfig;
-  onChange: (next: InviteConfig) => void;
+  onChange: Dispatch<SetStateAction<InviteConfig>>;
   serverConfig: ServerConfig;
-  onPublished: (meta: SavedInviteMeta) => void;
+  onPublished: () => void;
   onOpenViewer: (invite: InviteConfig) => void;
-  onToast: (msg: string) => void;
+  onToast: (msg: string, undo?: () => void) => void;
 }
+
+/** Стільки приймає worker/index.ts */
+const MAX_UPLOAD_MB = 18;
+const MAX_CIRCLE_SEC = 60;
 
 const STUDIO_STEPS = [
   { id: 0, label: 'Тексти', emoji: '💌' },
@@ -53,24 +81,16 @@ const STUDIO_STEPS = [
   { id: 3, label: 'Квиток', emoji: '🎟️' },
 ] as const;
 
-const THEME_OPTIONS: Array<{ id: InviteTheme; label: string; color: string }> = [
-  { id: 'rose', label: 'Рожевий', color: 'linear-gradient(135deg, #ff7eb3, #ff4d8d)' },
-  { id: 'peach', label: 'Персик', color: 'linear-gradient(135deg, #ffb199, #ff7058)' },
-  { id: 'lavender', label: 'Лаванда', color: 'linear-gradient(135deg, #c4b5fd, #8b5cf6)' },
-  { id: 'cream', label: 'Кремовий', color: 'linear-gradient(135deg, #f3d6c6, #e0527f)' },
-];
-
 const AUDIO_SKINS: Array<{ id: AudioTheme; label: string }> = [
   { id: 'vinyl', label: 'Вініл' },
   { id: 'cd', label: 'CD-диск' },
   { id: 'cassette', label: 'Касета' },
 ];
 
-const IMAGE_PRESETS: Array<{ id: ImagePreset; label: string; emoji: string }> = [
-  { id: 'cats', label: 'Котики', emoji: '🐱' },
-  { id: 'couple-hearts', label: 'Листівка', emoji: '💌' },
-  { id: 'cinema', label: 'Кіно', emoji: '🎬' },
-  { id: 'coffee', label: 'Кава', emoji: '☕' },
+const MEDIA_TABS: Array<{ id: MediaType; label: string; icon: ReactNode }> = [
+  { id: 'image', label: 'Картинка', icon: <ImageIcon size={16} /> },
+  { id: 'voice', label: 'Голосове', icon: <Mic size={16} /> },
+  { id: 'circle', label: 'Кружок', icon: <Video size={16} /> },
 ];
 
 const PREVIEW_JUMPS: Array<{ id: ViewerStep; label: string }> = [
@@ -78,9 +98,12 @@ const PREVIEW_JUMPS: Array<{ id: ViewerStep; label: string }> = [
   { id: 'card', label: 'Картка' },
   { id: 'exit', label: 'Вихід' },
   { id: 'question', label: 'Питання' },
+  { id: 'other', label: 'Інший час' },
   { id: 'stages', label: 'План' },
   { id: 'ticket', label: 'Квиток' },
 ];
+
+const insertAt = <T,>(list: T[], idx: number, item: T) => [...list.slice(0, idx), item, ...list.slice(idx)];
 
 export function Constructor({
   invite,
@@ -95,6 +118,15 @@ export function Constructor({
   const [jumpTarget, setJumpTarget] = useState<ViewerJumpTarget>({ step: 'intro', seq: 0 });
   const jumpSeqRef = useRef(0);
   const [uploading, setUploading] = useState(false);
+  const [picker, setPicker] = useState<PickerRequest | null>(null);
+  /** Етап, у якому зараз міняють порядок варіантів */
+  const [sortingId, setSortingId] = useState('');
+  /** Щойно доданий порожній рядок одразу отримує курсор */
+  const [freshId, setFreshId] = useState('');
+  /** Посилання, за яким картинки не виявилося */
+  const [badPhoto, setBadPhoto] = useState('');
+  // Файли й автоматичні відповіді можливі лише з сервером (worker/)
+  const canUpload = serverConfig.persistent;
 
   const jumpPreview = (step: ViewerStep, stageIndex?: number) => {
     jumpSeqRef.current += 1;
@@ -108,19 +140,10 @@ export function Constructor({
     return tgUser?.id ? String(tgUser.id) : localStorage.getItem('tg_creator_chat_id') || '';
   });
 
-  // Audio recording state
-  const [recordingAudio, setRecordingAudio] = useState(false);
-  const [audioRecSec, setAudioRecSec] = useState(0);
-  const audioRecorderRef = useRef<MediaRecorder | null>(null);
-  const audioTimerRef = useRef<number | null>(null);
-
-  // Video circle recording state
-  const [recordingVideo, setRecordingVideo] = useState(false);
-  const [videoRecSec, setVideoRecSec] = useState(0);
-  const videoRecorderRef = useRef<MediaRecorder | null>(null);
-  const videoTimerRef = useRef<number | null>(null);
-  const videoPreviewRef = useRef<HTMLVideoElement | null>(null);
-  const videoStreamRef = useRef<MediaStream | null>(null);
+  const [recording, setRecording] = useState(false);
+  const [recSec, setRecSec] = useState(0);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recTimerRef = useRef<number | undefined>(undefined);
 
   const prevStudioStepRef = useRef(studioStep);
   useEffect(() => {
@@ -134,245 +157,157 @@ export function Constructor({
 
   useEffect(() => {
     return () => {
-      if (audioTimerRef.current) window.clearInterval(audioTimerRef.current);
-      if (videoTimerRef.current) window.clearInterval(videoTimerRef.current);
-      audioRecorderRef.current?.stream.getTracks().forEach((t) => t.stop());
-      videoStreamRef.current?.getTracks().forEach((t) => t.stop());
+      window.clearInterval(recTimerRef.current);
+      const recorder = recorderRef.current;
+      if (!recorder) return;
+      recorder.onstop = null;
+      recorder.stream.getTracks().forEach((t) => t.stop());
     };
   }, []);
 
-  const update = (patch: Partial<InviteConfig>) => onChange({ ...invite, ...patch });
+  // Через функцію: завантаження триває секунди, і правки, зроблені за цей час, не мають зникнути
+  const update = (patch: Partial<InviteConfig>) => onChange((cur) => ({ ...cur, ...patch }));
   const updateMedia = (patch: Partial<InviteConfig['media']>) =>
-    onChange({ ...invite, media: { ...invite.media, ...patch } });
+    onChange((cur) => ({ ...cur, media: { ...cur.media, ...patch } }));
   const updateTicket = (patch: Partial<InviteConfig['ticket']>) =>
-    onChange({ ...invite, ticket: { ...invite.ticket, ...patch } });
+    onChange((cur) => ({ ...cur, ticket: { ...cur.ticket, ...patch } }));
 
-  const handlePhotoUpload = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  /** Завантажує фото, голосове чи кружок на сервер і ставить на екран запрошення */
+  const addMedia = async (type: MediaType, source: Blob, durationSec?: number) => {
     setUploading(true);
     try {
-      const compressed = await compressImageFile(file);
-      const uploaded = await uploadMediaFile(compressed, 'image/jpeg', serverConfig);
-      updateMedia({ type: 'image', url: uploaded.url });
+      const blob = type === 'image' ? await compressImageFile(source) : source;
+      if (blob.size > MAX_UPLOAD_MB * 1024 * 1024) {
+        onToast(`Файл завеликий (максимум ${MAX_UPLOAD_MB} МБ)`);
+        return;
+      }
+      updateMedia({ type, url: await uploadMediaFile(blob), durationSec });
       jumpPreview('card');
-      onToast(uploaded.remote ? 'Фото завантажено!' : 'Фото додано для превʼю');
+      onToast('Додано! Перевір у превʼю');
     } catch {
-      onToast('Не вдалося обробити фото');
+      onToast('Не вдалося завантажити файл');
     } finally {
       setUploading(false);
-      e.target.value = '';
     }
   };
 
-  const handleAudioUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+  const handleFile = (type: MediaType) => (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    if (file.size > 15 * 1024 * 1024) {
-      onToast('Файл завеликий (максимум 15 МБ)');
-      return;
-    }
-    setUploading(true);
-    try {
-      const uploaded = await uploadMediaFile(file, file.type || 'audio/mpeg', serverConfig);
-      updateMedia({ type: 'voice', url: uploaded.url });
-      jumpPreview('card');
-      onToast(uploaded.remote ? 'Голосове завантажено!' : 'Голосове додано для превʼю');
-    } catch {
-      onToast('Не вдалося завантажити аудіо');
-    } finally {
-      setUploading(false);
-      e.target.value = '';
-    }
+    e.target.value = '';
+    if (file) void addMedia(type, file);
   };
 
-  const handleVideoUpload = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (file.size > 18 * 1024 * 1024) {
-      onToast('Відео завелике (максимум 18 МБ)');
-      return;
-    }
-    setUploading(true);
+  const startRecording = async (type: 'voice' | 'circle') => {
     try {
-      const uploaded = await uploadMediaFile(file, file.type || 'video/mp4', serverConfig);
-      updateMedia({ type: 'circle', url: uploaded.url });
-      jumpPreview('card');
-      onToast(uploaded.remote ? 'Кружок завантажено!' : 'Кружок додано для превʼю');
-    } catch {
-      onToast('Не вдалося завантажити відео');
-    } finally {
-      setUploading(false);
-      e.target.value = '';
-    }
-  };
-
-  const startAudioRecording = async () => {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mimeType = pickSupportedMimeType(['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg']);
-      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
-      const chunks: BlobPart[] = [];
-      recorder.ondataavailable = (ev) => {
-        if (ev.data.size > 0) chunks.push(ev.data);
-      };
-      recorder.onstop = async () => {
-        stream.getTracks().forEach((t) => t.stop());
-        if (audioTimerRef.current) window.clearInterval(audioTimerRef.current);
-        setRecordingAudio(false);
-        const type = recorder.mimeType || 'audio/webm';
-        const blob = new Blob(chunks, { type });
-        if (!blob.size) return;
-        setUploading(true);
-        try {
-          const uploaded = await uploadMediaFile(blob, type, serverConfig);
-          updateMedia({ type: 'voice', url: uploaded.url, durationSec: audioRecSec || 1 });
-          jumpPreview('card');
-          onToast('Голосове записано! 🎙️');
-        } finally {
-          setUploading(false);
-        }
-      };
-      audioRecorderRef.current = recorder;
-      setAudioRecSec(0);
-      setRecordingAudio(true);
-      recorder.start();
-      const started = Date.now();
-      audioTimerRef.current = window.setInterval(() => {
-        setAudioRecSec(Math.floor((Date.now() - started) / 1000));
-      }, 250);
-    } catch {
-      onToast('Немає доступу до мікрофона');
-    }
-  };
-
-  const stopAudioRecording = () => {
-    audioRecorderRef.current?.stop();
-  };
-
-  const startVideoRecording = async () => {
-    try {
+      const isCircle = type === 'circle';
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'user', width: { ideal: 480 }, height: { ideal: 480 } },
         audio: true,
+        video: isCircle && { facingMode: 'user', width: { ideal: 480 }, height: { ideal: 480 } },
       });
-      videoStreamRef.current = stream;
-      const mimeType = pickSupportedMimeType(['video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4']);
-      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
-      const chunks: BlobPart[] = [];
-      recorder.ondataavailable = (ev) => {
-        if (ev.data.size > 0) chunks.push(ev.data);
-      };
-      recorder.onstop = async () => {
-        stream.getTracks().forEach((t) => t.stop());
-        videoStreamRef.current = null;
-        if (videoTimerRef.current) window.clearInterval(videoTimerRef.current);
-        setRecordingVideo(false);
-        const type = recorder.mimeType || 'video/webm';
-        const blob = new Blob(chunks, { type });
-        if (!blob.size) return;
-        setUploading(true);
-        try {
-          const uploaded = await uploadMediaFile(blob, type, serverConfig);
-          updateMedia({ type: 'circle', url: uploaded.url, durationSec: videoRecSec || 1 });
-          jumpPreview('card');
-          onToast('Відео-кружок записано! 🎬');
-        } finally {
-          setUploading(false);
-        }
-      };
-      videoRecorderRef.current = recorder;
-      setVideoRecSec(0);
-      setRecordingVideo(true);
-      requestAnimationFrame(() => {
-        if (videoPreviewRef.current) {
-          videoPreviewRef.current.srcObject = stream;
-          videoPreviewRef.current.play().catch(() => {});
-        }
-      });
-      recorder.start();
+      const mimeType = pickSupportedMimeType(
+        isCircle
+          ? ['video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4']
+          : ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'],
+      );
+      const recorder = new MediaRecorder(stream, { mimeType });
+      const chunks: Blob[] = [];
       const started = Date.now();
-      videoTimerRef.current = window.setInterval(() => {
-        const elapsed = Math.floor((Date.now() - started) / 1000);
-        setVideoRecSec(elapsed);
-        if (elapsed >= 60) recorder.stop();
+      const elapsedSec = () => Math.floor((Date.now() - started) / 1000);
+      recorder.ondataavailable = (ev) => chunks.push(ev.data);
+      recorder.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        window.clearInterval(recTimerRef.current);
+        setRecording(false);
+        const blob = new Blob(chunks, { type: recorder.mimeType });
+        if (blob.size) void addMedia(type, blob, elapsedSec() || 1);
+      };
+      recorder.start();
+      recorderRef.current = recorder;
+      recTimerRef.current = window.setInterval(() => {
+        setRecSec(elapsedSec());
+        if (isCircle && elapsedSec() >= MAX_CIRCLE_SEC && recorder.state === 'recording') recorder.stop();
       }, 250);
+      setRecSec(0);
+      setRecording(true);
     } catch {
       onToast('Немає доступу до камери або мікрофона');
     }
   };
 
-  const stopVideoRecording = () => {
-    videoRecorderRef.current?.stop();
+  const stopRecording = () => recorderRef.current?.stop();
+
+  /** Шаблон або чистий аркуш: міняє все одразу, тому «Повернути» теж вертає все */
+  const replaceInvite = (next: InviteConfig, msg: string) => {
+    onChange(next);
+    onToast(msg, () => onChange(invite));
   };
 
   // Stage builder helpers
-  const addStage = () => {
-    const newStage: InviteStage = {
-      id: makeId('st', 6),
-      title: 'Ще одна деталь побачення',
-      options: [
-        { id: makeId('opt', 5), emoji: '✨', label: 'Варіант 1' },
-        { id: makeId('opt', 5), emoji: '💫', label: 'Варіант 2' },
-      ],
-    };
-    const next = [...invite.stages, newStage];
-    update({ stages: next });
-    jumpPreview('stages', next.length - 1);
+  const addStage = (stage: InviteStage) => {
+    if (!stage.title) setFreshId(stage.id);
+    update({ stages: [...invite.stages, stage] });
+    jumpPreview('stages', invite.stages.length);
   };
 
   const removeStage = (idx: number) => {
     const next = invite.stages.filter((_, i) => i !== idx);
     update({ stages: next });
-    if (next.length > 0) jumpPreview('stages', Math.max(0, Math.min(idx, next.length - 1)));
-  };
-
-  const updateStageTitle = (idx: number, title: string) => {
-    const next = invite.stages.map((s, i) => (i === idx ? { ...s, title } : s));
-    update({ stages: next });
-  };
-
-  const updateOption = (stageIdx: number, optIdx: number, patch: { emoji?: string; label?: string }) => {
-    const next = invite.stages.map((s, si) => {
-      if (si !== stageIdx) return s;
-      return {
-        ...s,
-        options: s.options.map((o, oi) => (oi === optIdx ? { ...o, ...patch } : o)),
-      };
+    if (next.length > 0) jumpPreview('stages', Math.min(idx, next.length - 1));
+    else jumpPreview('question');
+    onToast('Етап видалено', () => {
+      onChange((cur) => ({ ...cur, stages: insertAt(cur.stages, idx, invite.stages[idx]) }));
+      jumpPreview('stages', idx);
     });
-    update({ stages: next });
   };
 
-  const addOption = (stageIdx: number) => {
-    const next = invite.stages.map((s, si) => {
-      if (si !== stageIdx || s.options.length >= 5) return s;
-      return {
-        ...s,
-        options: [...s.options, { id: makeId('opt', 5), emoji: '💖', label: 'Новий варіант' }],
-      };
+  const updateStage = (idx: number, patch: Partial<InviteStage>) =>
+    update({ stages: invite.stages.map((s, i) => (i === idx ? { ...s, ...patch } : s)) });
+
+  const updateOption = (stageIdx: number, optIdx: number, patch: Partial<StageOption>) =>
+    updateStage(stageIdx, {
+      options: invite.stages[stageIdx].options.map((o, i) => (i === optIdx ? { ...o, ...patch } : o)),
     });
-    update({ stages: next });
+
+  const addOption = (stageIdx: number, label: string) => {
+    const option = newOption(label);
+    if (!label) setFreshId(option.id);
+    updateStage(stageIdx, { options: [...invite.stages[stageIdx].options, option] });
   };
 
   const removeOption = (stageIdx: number, optIdx: number) => {
-    const next = invite.stages.map((s, si) => {
-      if (si !== stageIdx || s.options.length <= 1) return s;
-      return { ...s, options: s.options.filter((_, oi) => oi !== optIdx) };
-    });
-    update({ stages: next });
+    const { id, options } = invite.stages[stageIdx];
+    updateStage(stageIdx, { options: options.filter((_, i) => i !== optIdx) });
+    onToast('Варіант видалено', () =>
+      onChange((cur) => ({
+        ...cur,
+        stages: cur.stages.map((s) =>
+          s.id === id && s.options.length < MAX_OPTIONS
+            ? { ...s, options: insertAt(s.options, optIdx, options[optIdx]) }
+            : s,
+        ),
+      })),
+    );
   };
 
   const moveOption = (stageIdx: number, optIdx: number, dir: -1 | 1) => {
-    const next = invite.stages.map((s, si) => {
-      if (si !== stageIdx) return s;
-      const target = optIdx + dir;
-      if (target < 0 || target >= s.options.length) return s;
-      const copy = [...s.options];
-      const [item] = copy.splice(optIdx, 1);
-      copy.splice(target, 0, item);
-      return { ...s, options: copy };
-    });
-    update({ stages: next });
+    const options = [...invite.stages[stageIdx].options];
+    const [option] = options.splice(optIdx, 1);
+    options.splice(optIdx + dir, 0, option);
+    updateStage(stageIdx, { options });
+  };
+
+  const extraDates = invite.ticket.extraDates ?? [];
+
+  /** Превʼю одразу показує вибір дати, а без нього — знову квиток */
+  const setExtraDates = (dates: string[]) => {
+    updateTicket({ extraDates: dates });
+    jumpPreview(dates.length ? 'stages' : 'ticket');
+  };
+
+  /** Нова дата на вибір — наступний день після найпізнішої */
+  const addDate = () => {
+    const last = [invite.ticket.date, ...extraDates].filter(isIsoDate).sort().at(-1) ?? futureDateIso(2);
+    setExtraDates([...extraDates, new Date(Date.parse(last) + 86_400_000).toISOString().slice(0, 10)]);
   };
 
   const handlePublish = async () => {
@@ -381,33 +316,14 @@ export function Constructor({
       if (creatorChatId.trim()) {
         localStorage.setItem('tg_creator_chat_id', creatorChatId.trim());
       }
-      const tgUser = getTgUser();
-      const enriched: InviteConfig = {
-        ...invite,
-        senderUsername: invite.senderUsername || tgUser?.username || undefined,
-        senderName: invite.senderName || tgUser?.first_name || '',
-      };
-      const meta = await publishInvite(enriched, serverConfig, creatorChatId);
+      const meta = await publishInvite(invite, serverConfig, creatorChatId);
       setPublishedMeta(meta);
-      onPublished(meta);
+      onPublished();
 
-      // Якщо конструктор відкрито з клавіатури бота в Telegram — одразу відправляємо посилання в чат!
-      const sentToBot = sendDataToBot({
-        action: 'created_invite',
-        url: meta.shareUrl,
-        tgUrl: meta.tgUrl || '',
-        title: enriched.ticket.title || enriched.title,
-        recipient: enriched.recipientName,
-        date: enriched.ticket.date,
-        time: enriched.ticket.time,
-        location: enriched.ticket.location,
-        locationEmoji: enriched.ticket.locationEmoji,
-        question: enriched.questionText,
-      });
-
+      // Якщо конструктор відкрито кнопкою клавіатури бота, посилання одразу йде в чат
       onToast(
-        sentToBot
-          ? 'Посилання відправлено в чат з ботом! 💌'
+        sendDataToBot({ url: meta.shareUrl })
+          ? 'Посилання відправлено в чат із ботом! 💌'
           : 'Запрошення створено! 🎉',
       );
     } catch (err) {
@@ -421,16 +337,102 @@ export function Constructor({
     }
   };
 
-  const copyText = async (text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      onToast('Посилання скопійовано!');
-    } catch {
-      onToast('Скопіюй посилання вручну');
-    }
+  const copyLink = async (url: string) =>
+    onToast((await copyText(url)) ? 'Посилання скопійовано!' : 'Не вдалося скопіювати');
+
+  /** Посилання лягає на квиток, а карта одразу відкривається: чи те місце знайшлося */
+  const findOnMap = () => {
+    const locationUrl = mapSearchUrl(invite.ticket.location);
+    updateTicket({ locationUrl });
+    openExternalUrl(locationUrl);
+    onToast('На квитку зʼявилася кнопка «Карта»');
   };
 
   const progressPct = ((studioStep + 1) / STUDIO_STEPS.length) * 100;
+
+  const ownEmoji = isEmoji(invite.media.preset ?? '') ? invite.media.preset : '';
+  const photoUrl = invite.media.url ?? '';
+  /** Посилання, яке надсилають: у Telegram, якщо там є свій Mini App */
+  const readyUrl = publishedMeta ? publishedMeta.tgUrl || publishedMeta.shareUrl : '';
+
+  const chip = (label: string, onClick: () => void) => (
+    <button key={label} type="button" className="preset-chip" onClick={onClick}>
+      <span>{suggestEmoji(label)}</span>
+      <span>{label}</span>
+    </button>
+  );
+
+  /** Дозвіл для людини, яка відповідає */
+  const toggleChip = (label: string, on: boolean, onToggle: (on: boolean) => void) => (
+    <button type="button" className="preset-chip" aria-pressed={on} onClick={() => onToggle(!on)}>
+      {on ? <Check size={15} /> : <X size={15} opacity={0.45} />}
+      <span>{label}</span>
+    </button>
+  );
+
+  const toggleRow = (title: string, hint: string, on: boolean, onToggle: (on: boolean) => void) => (
+    <div className="toggle-row">
+      <div>
+        <strong>{title}</strong>
+        <small>{hint}</small>
+      </div>
+      <button
+        type="button"
+        className={`switch ${on ? 'on' : ''}`}
+        role="switch"
+        aria-checked={on}
+        aria-label={title}
+        onClick={() => onToggle(!on)}
+      >
+        <span className="switch-knob" />
+      </button>
+    </div>
+  );
+
+  const emojiButton = (emoji: string, label: string, onPick: (emoji: string) => void) => (
+    <button
+      type="button"
+      className="input emoji-btn"
+      aria-label={`Змінити смайлик: ${label}`}
+      onClick={() => setPicker({ hint: label, onPick })}
+    >
+      {emoji}
+    </button>
+  );
+
+  /** Поле з кнопкою, що дописує смайлик у кінець тексту */
+  const textField = (
+    label: string,
+    value: string,
+    onText: (text: string) => void,
+    { multiline, ...props }: { multiline?: boolean; placeholder?: string; autoFocus?: boolean } = {},
+  ) => {
+    // Класи в app.css названі так само, як теги
+    const Field = multiline ? 'textarea' : 'input';
+    return (
+      <div className="text-field">
+        <label className="field">
+          <span className="field-label">{label}</span>
+          <Field
+            className={Field}
+            value={value}
+            onChange={(e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => onText(e.target.value)}
+            {...props}
+          />
+        </label>
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label={`Додати смайлик: ${label}`}
+          onClick={() =>
+            setPicker({ hint: value, onPick: (emoji) => onText(`${value.trimEnd()} ${emoji}`.trimStart()) })
+          }
+        >
+          <Smile size={18} />
+        </button>
+      </div>
+    );
+  };
 
   return (
     <div className="studio-layout">
@@ -443,8 +445,8 @@ export function Constructor({
           <div className="progress-track">
             <div className="progress-dashed">
               <div className="progress-fill" style={{ width: `${progressPct}%` }} />
-              <div className="progress-heart" style={{ left: `${progressPct}%` }}>
-                <Heart size={12} fill="currentColor" />
+              <div className="progress-paw" style={{ left: `${progressPct}%` }}>
+                <PawPrint size={15} />
               </div>
             </div>
           </div>
@@ -467,29 +469,21 @@ export function Constructor({
         {/* STEP 0: TEXTS & THEME */}
         {studioStep === 0 && (
           <div className="panel-card" key="step-0">
-            <h2 className="panel-title">Основні тексти і стиль</h2>
-            <p className="panel-sub">Обери готовий шаблон або впиши власні слова — справа одразу видно результат.</p>
+            <h2 className="panel-title">Основні тексти й стиль</h2>
+            <p className="panel-sub">Обери готовий шаблон або впиши власні слова: результат одразу видно в превʼю.</p>
 
             <div className="preset-strip">
-              {INVITE_PRESETS.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  className="preset-chip"
-                  onClick={() => {
-                    onChange({
-                      ...invite,
-                      ...p.patch,
-                      stages: p.patch.stages ?? invite.stages,
-                      ticket: { ...invite.ticket, ...(p.patch.ticket || {}) },
-                    });
-                    onToast(`Застосовано шаблон «${p.label}»`);
-                  }}
-                >
-                  <span>{p.emoji}</span>
-                  <span>{p.label}</span>
-                </button>
-              ))}
+              {TEMPLATES.map((t) =>
+                chip(t.label, () => replaceInvite(applyTemplate(invite, t), `Застосовано шаблон «${t.label}»`)),
+              )}
+              <button
+                type="button"
+                className="preset-chip"
+                onClick={() => replaceInvite(freshDraft(), 'Чернетку очищено')}
+              >
+                <span>🔄</span>
+                <span>Почати спочатку</span>
+              </button>
             </div>
 
             <div className="form-grid">
@@ -514,83 +508,78 @@ export function Constructor({
                 </label>
               </div>
 
-              <label className="field">
-                <span className="field-label">Підказка на темному екрані з серцем</span>
-                <input
-                  className="input"
-                  value={invite.introHint}
-                  onChange={(e) => update({ introHint: e.target.value })}
-                />
-              </label>
-
-              <label className="field">
-                <span className="field-label">Текст на картці з фото / голосовим</span>
-                <input
-                  className="input"
-                  value={invite.cardPrompt}
-                  onChange={(e) => update({ cardPrompt: e.target.value })}
-                />
-              </label>
-
-              <label className="field">
-                <span className="field-label">Головне питання</span>
-                <input
-                  className="input"
-                  value={invite.questionText}
-                  onChange={(e) => update({ questionText: e.target.value })}
-                />
-              </label>
-
-              <div className="form-row-2">
-                <label className="field">
-                  <span className="field-label">Кнопка «Так»</span>
-                  <input
-                    className="input"
-                    value={invite.questionYesLabel}
-                    onChange={(e) => update({ questionYesLabel: e.target.value })}
-                  />
-                </label>
-                <label className="field">
-                  <span className="field-label">Кнопка «Ні»</span>
-                  <input
-                    className="input"
-                    value={invite.questionNoLabel}
-                    onChange={(e) => update({ questionNoLabel: e.target.value })}
-                  />
-                </label>
-              </div>
-
-              <div className="toggle-row">
-                <div>
-                  <strong>Кнопка «Ні», яку не можна натиснути</strong>
-                  <small>Тікає від курсора і пальця, а котики обіймаються сильніше</small>
+              <div className="field">
+                {textField('Головне питання', invite.questionText, (questionText) => update({ questionText }))}
+                <div className="preset-strip one-line">
+                  {QUESTIONS.map((questionText) => (
+                    <button
+                      key={questionText}
+                      type="button"
+                      className="preset-chip"
+                      aria-pressed={questionText === invite.questionText}
+                      onClick={() => {
+                        update({ questionText });
+                        jumpPreview('question');
+                      }}
+                    >
+                      {questionText}
+                    </button>
+                  ))}
                 </div>
-                <button
-                  type="button"
-                  className={`switch ${invite.dodgingNo ? 'on' : ''}`}
-                  aria-label="Перемкнути кнопку що тікає"
-                  onClick={() => update({ dodgingNo: !invite.dodgingNo })}
-                >
-                  <span className="switch-knob" />
-                </button>
               </div>
 
               <div className="field">
                 <span className="field-label">Кольорова тема</span>
                 <div className="theme-grid">
-                  {THEME_OPTIONS.map((t) => (
+                  {THEMES.map((t) => (
                     <button
                       key={t.id}
                       type="button"
+                      data-theme={t.id}
                       className={`theme-swatch ${invite.theme === t.id ? 'active' : ''}`}
+                      aria-pressed={invite.theme === t.id}
                       onClick={() => update({ theme: t.id })}
                     >
-                      <span className="swatch-dot" style={{ background: t.color }} />
+                      <span className="swatch-dot" />
                       <span>{t.label}</span>
                     </button>
                   ))}
                 </div>
               </div>
+
+              <details className="more">
+                <summary className="toggle-row">
+                  <span>
+                    <strong>Більше налаштувань</strong>
+                    <small>Написи на екранах і кнопках</small>
+                  </span>
+                  <ChevronDown size={20} />
+                </summary>
+                <div className="form-grid">
+                  <label className="field">
+                    <span className="field-label">Підказка під серцем на першому екрані</span>
+                    <input
+                      className="input"
+                      value={invite.introHint}
+                      onChange={(e) => update({ introHint: e.target.value })}
+                    />
+                  </label>
+
+                  {textField('Текст на картці з фото / голосовим', invite.cardPrompt, (cardPrompt) => update({ cardPrompt }))}
+
+                  <div className="form-row-2">
+                    {textField('Кнопка згоди', invite.questionYesLabel, (questionYesLabel) => update({ questionYesLabel }))}
+                    {textField('Кнопка відмови', invite.questionNoLabel, (questionNoLabel) => update({ questionNoLabel }))}
+                  </div>
+
+                  {toggleRow(
+                    'Кнопка відмови, яку не можна натиснути',
+                    'Тікає від курсора й пальця, а котики обіймаються сильніше',
+                    invite.dodgingNo,
+                    (dodgingNo) => update({ dodgingNo }),
+                  )}
+                </div>
+              </details>
             </div>
           </div>
         )}
@@ -599,19 +588,18 @@ export function Constructor({
         {studioStep === 1 && (
           <div className="panel-card" key="step-1">
             <h2 className="panel-title">Налаштуй екран запрошення</h2>
-            <p className="panel-sub">Обирай анімацію або додай своє фото, голосове чи відео-кружок.</p>
+            <p className="panel-sub">
+              {canUpload
+                ? 'Обери наліпку або додай своє фото, голосове чи відеокружок.'
+                : 'Обери наліпку з котиками, своє фото за посиланням або програвач із мелодією.'}
+            </p>
 
             <div className="segmented">
-              {(
-                [
-                  { id: 'image', label: 'Зображення', icon: <ImageIcon size={16} /> },
-                  { id: 'voice', label: 'Голосове', icon: <Mic size={16} /> },
-                  { id: 'circle', label: 'Кружок', icon: <Video size={16} /> },
-                ] as Array<{ id: MediaType; label: string; icon: React.ReactNode }>
-              ).map((tab) => (
+              {MEDIA_TABS.filter((tab) => canUpload || tab.id !== 'circle').map((tab) => (
                 <button
                   key={tab.id}
                   type="button"
+                  disabled={recording}
                   className={`seg-btn ${invite.media.type === tab.id ? 'active' : ''}`}
                   onClick={() => {
                     updateMedia({ type: tab.id, url: invite.media.type === tab.id ? invite.media.url : undefined });
@@ -619,7 +607,7 @@ export function Constructor({
                   }}
                 >
                   {tab.icon}
-                  <span>{tab.label}</span>
+                  <span>{tab.id === 'voice' && !canUpload ? 'Мелодія' : tab.label}</span>
                 </button>
               ))}
             </div>
@@ -627,7 +615,7 @@ export function Constructor({
             {invite.media.type === 'image' && (
               <div className="form-grid">
                 <div className="preset-img-grid">
-                  {IMAGE_PRESETS.map((p) => (
+                  {STICKERS.map((p) => (
                     <button
                       key={p.id}
                       type="button"
@@ -636,38 +624,73 @@ export function Constructor({
                       }`}
                       onClick={() => updateMedia({ url: undefined, preset: p.id })}
                     >
-                      <span style={{ fontSize: '1.6rem' }}>{p.emoji}</span>
+                      <CatSticker id={p.id} size={76} />
                       <span>{p.label}</span>
                     </button>
                   ))}
+                  <button
+                    type="button"
+                    className={`preset-img-btn ${ownEmoji && !invite.media.url ? 'active' : ''}`}
+                    onClick={() =>
+                      setPicker({ hint: '', onPick: (preset) => updateMedia({ url: undefined, preset }) })
+                    }
+                  >
+                    <span className="preset-emoji">{ownEmoji || '😊'}</span>
+                    <span>Смайлик</span>
+                  </button>
                 </div>
 
-                <div className="upload-zone">
-                  <Upload size={22} color="var(--accent)" />
-                  <div style={{ fontWeight: 800, fontSize: '0.9rem' }}>
-                    Або завантаж своє спільне фото
-                  </div>
-                  <div className="upload-actions">
-                    <label className="btn btn-primary btn-sm" style={{ cursor: 'pointer' }}>
+                {!canUpload && (
+                  <div className="field">
+                    <label className="field">
+                      <span className="field-label">Або посилання на своє фото</span>
                       <input
-                        type="file"
-                        accept="image/*"
-                        hidden
-                        onChange={handlePhotoUpload}
+                        className="input"
+                        inputMode="url"
+                        placeholder="https://…/photo.jpg"
+                        value={photoUrl}
+                        onChange={(e) => updateMedia({ url: e.target.value.trim() || undefined })}
                       />
-                      {uploading ? 'Обробка...' : 'Обрати фото'}
                     </label>
-                    {invite.media.url && (
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => updateMedia({ url: undefined })}
-                      >
-                        Прибрати фото
-                      </button>
+                    {photoUrl && <img src={photoUrl} alt="" hidden onError={() => setBadPhoto(photoUrl)} />}
+                    {photoUrl && (badPhoto === photoUrl || !fitsLink(photoUrl)) && (
+                      <div className="info-banner" role="alert">
+                        {fitsLink(photoUrl)
+                          ? 'За цим посиланням немає картинки. Потрібна адреса самого фото, а не сторінки з ним: вона часто закінчується на .jpg або .png.'
+                          : 'Посилання має починатися з https:// і бути коротшим за 300 знаків.'}
+                      </div>
                     )}
                   </div>
-                </div>
+                )}
+
+                {canUpload && (
+                  <div className="upload-zone">
+                    <Upload size={22} color="var(--accent)" />
+                    <div style={{ fontWeight: 800, fontSize: '0.9rem' }}>
+                      Або завантаж своє спільне фото
+                    </div>
+                    <div className="upload-actions">
+                      <label className="btn btn-primary btn-sm" style={{ cursor: 'pointer' }}>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          hidden
+                          onChange={handleFile('image')}
+                        />
+                        {uploading ? 'Обробка...' : 'Обрати фото'}
+                      </label>
+                      {invite.media.url && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => updateMedia({ url: undefined })}
+                        >
+                          Прибрати фото
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -708,67 +731,88 @@ export function Constructor({
                   </label>
                 )}
 
-                <div className="upload-zone">
-                  {recordingAudio ? (
-                    <>
-                      <span className="rec-badge">
-                        <span className="rec-dot" />
-                        Запис… {formatDuration(audioRecSec)}
-                      </span>
-                      <button type="button" className="btn btn-dark btn-sm" onClick={stopAudioRecording}>
-                        <Square size={14} fill="currentColor" />
-                        Зупинити й зберегти
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <Mic size={22} color="var(--accent)" />
-                      <div style={{ fontWeight: 800, fontSize: '0.9rem' }}>
-                        {invite.media.url
-                          ? 'Голосове додано! Можеш перезаписати або замінити'
-                          : 'Запиши голосове прямо тут або завантаж аудіо'}
-                      </div>
-                      <div className="upload-actions">
-                        <button type="button" className="btn btn-primary btn-sm" onClick={startAudioRecording}>
-                          <Mic size={15} />
-                          Записати
+                {canUpload && (
+                  <div className="upload-zone">
+                    {recording ? (
+                      <>
+                        <span className="rec-badge">
+                          <span className="rec-dot" />
+                          Запис… {formatDuration(recSec)}
+                        </span>
+                        <button type="button" className="btn btn-primary btn-sm" onClick={stopRecording}>
+                          <Square size={14} fill="currentColor" />
+                          Зупинити й зберегти
                         </button>
-                        <label className="btn btn-secondary btn-sm" style={{ cursor: 'pointer' }}>
-                          <input
-                            type="file"
-                            accept="audio/*"
-                            hidden
-                            onChange={handleAudioUpload}
-                          />
-                          <Upload size={15} />
-                          {uploading ? 'Завантаження...' : 'Файл'}
-                        </label>
-                        {invite.media.url && (
+                      </>
+                    ) : (
+                      <>
+                        <Mic size={22} color="var(--accent)" />
+                        <div style={{ fontWeight: 800, fontSize: '0.9rem' }}>
+                          {invite.media.url
+                            ? 'Голосове додано! Можеш перезаписати або замінити'
+                            : 'Запиши голосове прямо тут або завантаж аудіо'}
+                        </div>
+                        <div className="upload-actions">
                           <button
                             type="button"
-                            className="btn btn-ghost btn-sm"
-                            onClick={() => updateMedia({ url: undefined })}
+                            className="btn btn-primary btn-sm"
+                            onClick={() => startRecording('voice')}
                           >
-                            Очистити
+                            <Mic size={15} />
+                            Записати
                           </button>
-                        )}
-                      </div>
-                    </>
-                  )}
-                </div>
+                          <label className="btn btn-secondary btn-sm" style={{ cursor: 'pointer' }}>
+                            <input
+                              type="file"
+                              accept="audio/*"
+                              hidden
+                              onChange={handleFile('voice')}
+                            />
+                            <Upload size={15} />
+                            {uploading ? 'Завантаження...' : 'Файл'}
+                          </label>
+                          {invite.media.url && (
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              onClick={() => updateMedia({ url: undefined })}
+                            >
+                              Очистити
+                            </button>
+                          )}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {!canUpload && invite.media.type === 'voice' && (
+              <div className="info-banner" style={{ marginTop: 14 }}>
+                Сайт працює без сервера, тому своє голосове додати не можна: на картці заграє мелодія.
               </div>
             )}
 
             {invite.media.type === 'circle' && (
               <div className="upload-zone">
-                {recordingVideo ? (
+                {recording ? (
                   <>
-                    <video ref={videoPreviewRef} muted playsInline className="video-rec-preview" />
+                    <video
+                      ref={(el) => {
+                        const stream = recorderRef.current?.stream;
+                        if (el && stream && el.srcObject !== stream) el.srcObject = stream;
+                      }}
+                      autoPlay
+                      muted
+                      playsInline
+                      className="video-rec-preview"
+                    />
                     <span className="rec-badge">
                       <span className="rec-dot" />
-                      Кружок… {formatDuration(videoRecSec)} / 1:00
+                      Кружок… {formatDuration(recSec)} / {formatDuration(MAX_CIRCLE_SEC)}
                     </span>
-                    <button type="button" className="btn btn-dark btn-sm" onClick={stopVideoRecording}>
+                    <button type="button" className="btn btn-primary btn-sm" onClick={stopRecording}>
                       <Square size={14} fill="currentColor" />
                       Зупинити й зберегти
                     </button>
@@ -778,11 +822,15 @@ export function Constructor({
                     <Video size={24} color="var(--accent)" />
                     <div style={{ fontWeight: 800, fontSize: '0.9rem' }}>
                       {invite.media.url
-                        ? 'Відео-кружок додано! Перевір у превʼю справа'
-                        : 'Запиши відео-кружок з камери або завантаж MP4 / WebM'}
+                        ? 'Відеокружок додано! Перевір у превʼю'
+                        : 'Запиши відеокружок із камери або завантаж MP4 / WebM'}
                     </div>
                     <div className="upload-actions">
-                      <button type="button" className="btn btn-primary btn-sm" onClick={startVideoRecording}>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={() => startRecording('circle')}
+                      >
                         <Video size={15} />
                         Записати кружок
                       </button>
@@ -791,7 +839,7 @@ export function Constructor({
                           type="file"
                           accept="video/*"
                           hidden
-                          onChange={handleVideoUpload}
+                          onChange={handleFile('circle')}
                         />
                         <Upload size={15} />
                         {uploading ? 'Завантаження...' : 'Завантажити відео'}
@@ -817,113 +865,138 @@ export function Constructor({
         {studioStep === 2 && (
           <div className="panel-card" key="step-2">
             <h2 className="panel-title">Запропонуй план ідеального побачення</h2>
-            <p className="panel-sub">Кожен етап — це інтерактивна картка вибору. Відповіді прийдуть тобі в Telegram.</p>
+            <p className="panel-sub">Кожен етап — це картка вибору. Усе обране потрапить на квиток і в повідомлення тобі.</p>
 
-            {invite.stages.map((stage, sIdx) => (
-              <div className="stage-card" key={stage.id}>
-                <div className="stage-head">
-                  <button
-                    type="button"
-                    className="stage-badge"
-                    onClick={() => {
-                      jumpPreview('stages', sIdx);
-                    }}
-                  >
-                    Етап {sIdx + 1}
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-btn danger"
-                    aria-label="Видалити етап"
-                    onClick={() => removeStage(sIdx)}
-                  >
-                    <X size={18} />
-                  </button>
-                </div>
-
-                <label className="field" style={{ marginBottom: 12 }}>
-                  <span className="field-label">Заголовок</span>
-                  <input
-                    className="input"
-                    value={stage.title}
-                    onFocus={() => {
-                      jumpPreview('stages', sIdx);
-                    }}
-                    onChange={(e) => updateStageTitle(sIdx, e.target.value)}
-                  />
-                </label>
-
-                {stage.options.map((opt, oIdx) => (
-                  <div className="option-row" key={opt.id}>
-                    <input
-                      className="input emoji-input"
-                      maxLength={4}
-                      value={opt.emoji}
-                      onChange={(e) => updateOption(sIdx, oIdx, { emoji: e.target.value })}
-                    />
-                    <input
-                      className="input"
-                      value={opt.label}
-                      placeholder="Варіант"
-                      onChange={(e) => updateOption(sIdx, oIdx, { label: e.target.value })}
-                    />
+            {invite.stages.map((stage, sIdx) => {
+              const sorting = sortingId === stage.id;
+              const full = stage.options.length >= MAX_OPTIONS;
+              const ideas = (findSet(stage)?.options ?? []).filter(
+                (label) => !stage.options.some((opt) => opt.label === label),
+              );
+              return (
+                <div className="stage-card" key={stage.id} onFocus={() => jumpPreview('stages', sIdx)}>
+                  <div className="stage-head">
+                    <button type="button" className="stage-badge" onClick={() => jumpPreview('stages', sIdx)}>
+                      Етап {sIdx + 1}
+                    </button>
                     <div className="row-actions">
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        disabled={oIdx === 0}
-                        aria-label="Вгору"
-                        onClick={() => moveOption(sIdx, oIdx, -1)}
-                      >
-                        <ArrowUp size={15} />
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        disabled={oIdx === stage.options.length - 1}
-                        aria-label="Вниз"
-                        onClick={() => moveOption(sIdx, oIdx, 1)}
-                      >
-                        <ArrowDown size={15} />
-                      </button>
+                      {stage.options.length > 1 && (
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          aria-label="Змінити порядок варіантів"
+                          aria-pressed={sorting}
+                          onClick={() => setSortingId(sorting ? '' : stage.id)}
+                        >
+                          <ArrowUpDown size={17} />
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="icon-btn danger"
-                        disabled={stage.options.length <= 1}
-                        aria-label="Видалити варіант"
-                        onClick={() => removeOption(sIdx, oIdx)}
+                        aria-label="Видалити етап"
+                        onClick={() => removeStage(sIdx)}
                       >
-                        <Trash2 size={15} />
+                        <X size={18} />
                       </button>
                     </div>
                   </div>
-                ))}
 
-                <div className="stage-foot">
-                  <span className="count-tag">{stage.options.length} з 5</span>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    disabled={stage.options.length >= 5}
-                    onClick={() => addOption(sIdx)}
-                  >
-                    Додати ще <Plus size={15} />
-                  </button>
+                  {textField('Заголовок', stage.title, (title) => updateStage(sIdx, { title }), {
+                    placeholder: 'Наприклад: Куди підемо?',
+                    autoFocus: stage.id === freshId && !stage.title,
+                  })}
+
+                  {stage.options.map((opt, oIdx) => (
+                    <div className="option-row" key={opt.id}>
+                      {emojiButton(opt.emoji, opt.label, (emoji) => updateOption(sIdx, oIdx, { emoji }))}
+                      <input
+                        className="input"
+                        value={opt.label}
+                        placeholder="Варіант"
+                        aria-label={`Варіант ${oIdx + 1}`}
+                        autoFocus={opt.id === freshId && !opt.label}
+                        onChange={({ target: { value } }) =>
+                          updateOption(sIdx, oIdx, { label: value, emoji: followText(opt.emoji, opt.label, value) })
+                        }
+                      />
+                      {sorting ? (
+                        <div className="row-actions">
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            disabled={oIdx === 0}
+                            aria-label="Вгору"
+                            onClick={() => moveOption(sIdx, oIdx, -1)}
+                          >
+                            <ArrowUp size={17} />
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            disabled={oIdx === stage.options.length - 1}
+                            aria-label="Вниз"
+                            onClick={() => moveOption(sIdx, oIdx, 1)}
+                          >
+                            <ArrowDown size={17} />
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="icon-btn danger"
+                          disabled={stage.options.length <= 1}
+                          aria-label="Видалити варіант"
+                          onClick={() => removeOption(sIdx, oIdx)}
+                        >
+                          <X size={17} />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+
+                  <div className="field">
+                    <span className="field-label">
+                      {full ? `Це максимум: ${MAX_OPTIONS} варіантів` : 'Ще варіанти: торкнись, щоб додати'}
+                    </span>
+                    {!full && (
+                      <div className="preset-strip">
+                        {ideas.map((label) => chip(label, () => addOption(sIdx, label)))}
+                        {chip('Свій варіант', () => addOption(sIdx, ''))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="field">
+                    <span className="field-label">Людина може</span>
+                    <div className="preset-strip">
+                      {toggleChip('Обрати кілька', Boolean(stage.multiple), (multiple) => updateStage(sIdx, { multiple }))}
+                      {toggleChip('Вписати своє', Boolean(stage.own), (own) => updateStage(sIdx, { own }))}
+                    </div>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
 
-            <button type="button" className="btn btn-primary btn-full" onClick={addStage}>
-              Додати етап <Plus size={18} />
-            </button>
+            <div className="field">
+              <span className="field-label">Додати етап</span>
+              <div className="preset-strip">
+                {STAGE_SETS.filter(({ title }) => !invite.stages.some((stage) => stage.title === title)).map((set) =>
+                  chip(set.label, () => addStage(newStage(set.title, set.options.slice(0, START_OPTIONS)))),
+                )}
+                {chip('Свій етап', () => addStage(newStage('', ['', ''])))}
+              </div>
+            </div>
           </div>
         )}
 
         {/* STEP 3: TICKET & NOTIFICATIONS */}
         {studioStep === 3 && (
           <div className="panel-card" key="step-3">
-            <h2 className="panel-title">Фінальний квиток і сповіщення</h2>
-            <p className="panel-sub">Саме цей квиток красиво «видрукується» після того, як вона натисне «Звісно».</p>
+            <h2 className="panel-title">Фінальний квиток і відповідь</h2>
+            <p className="panel-sub">
+              Саме цей квиток красиво «видрукується» після «{invite.questionYesLabel || 'Звісно'}».
+            </p>
 
             <div className="form-grid">
               <div className="form-row-2">
@@ -951,6 +1024,7 @@ export function Constructor({
                   <input
                     type="date"
                     className="input"
+                    min={futureDateIso(0)}
                     value={invite.ticket.date}
                     onChange={(e) => updateTicket({ date: e.target.value })}
                   />
@@ -966,65 +1040,130 @@ export function Constructor({
                 </label>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '68px minmax(0, 1fr)', gap: 10 }}>
-                <label className="field">
-                  <span className="field-label">Емодзі</span>
-                  <input
-                    className="input emoji-input"
-                    maxLength={4}
-                    value={invite.ticket.locationEmoji}
-                    onChange={(e) => updateTicket({ locationEmoji: e.target.value })}
-                  />
-                </label>
+              <div className="field">
+                {extraDates.length > 0 && <span className="field-label">Ще дати: людина спершу обере зручну</span>}
+                {extraDates.map((date, i) => (
+                  <div className="date-row" key={i}>
+                    <input
+                      type="date"
+                      className="input"
+                      min={futureDateIso(0)}
+                      aria-label={`Дата на вибір ${i + 2}`}
+                      value={date}
+                      onChange={(e) => setExtraDates(extraDates.map((d, n) => (n === i ? e.target.value : d)))}
+                    />
+                    <button
+                      type="button"
+                      className="icon-btn danger"
+                      aria-label="Прибрати дату"
+                      onClick={() => setExtraDates(extraDates.filter((_, n) => n !== i))}
+                    >
+                      <X size={17} />
+                    </button>
+                  </div>
+                ))}
+                {extraDates.length < MAX_EXTRA_DATES && (
+                  <div className="preset-strip">
+                    <button type="button" className="preset-chip" onClick={addDate}>
+                      <span>📅</span>
+                      <span>Ще дата на вибір</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {toggleRow(
+                'Можна запропонувати інший час',
+                'Замість мовчазної відмови людина напише, коли їй зручно',
+                Boolean(invite.ticket.otherDay),
+                (otherDay) => updateTicket({ otherDay }),
+              )}
+
+              <div className="place-row">
+                {emojiButton(invite.ticket.locationEmoji || '📍', invite.ticket.location, (locationEmoji) =>
+                  updateTicket({ locationEmoji }),
+                )}
                 <label className="field">
                   <span className="field-label">Місце зустрічі</span>
                   <input
                     className="input"
                     value={invite.ticket.location}
                     placeholder="Наприклад: Парк Шевченка"
-                    onChange={(e) => updateTicket({ location: e.target.value })}
+                    onChange={({ target: { value } }) =>
+                      updateTicket({
+                        location: value,
+                        locationEmoji: followText(invite.ticket.locationEmoji, invite.ticket.location, value, '📍'),
+                        // Знайдене за старою назвою вело б не туди, а вставлене вручну лишаємо
+                        ...(invite.ticket.locationUrl === mapSearchUrl(invite.ticket.location) && {
+                          locationUrl: value.trim() && mapSearchUrl(value),
+                        }),
+                      })
+                    }
                   />
                 </label>
               </div>
 
-              <label className="field">
-                <span className="field-label">Посилання на карту (необовʼязково)</span>
-                <input
-                  className="input"
-                  placeholder="https://maps.google.com/..."
-                  value={invite.ticket.locationUrl || ''}
-                  onChange={(e) => updateTicket({ locationUrl: e.target.value })}
-                />
-              </label>
+              <div className="field">
+                <label className="field">
+                  <span className="field-label">Посилання на карту (необовʼязково)</span>
+                  <input
+                    className="input"
+                    inputMode="url"
+                    placeholder="https://maps.google.com/..."
+                    value={invite.ticket.locationUrl || ''}
+                    onChange={(e) => updateTicket({ locationUrl: e.target.value })}
+                  />
+                </label>
+                {invite.ticket.location.trim() && (
+                  <div className="preset-strip">
+                    <button type="button" className="preset-chip" onClick={findOnMap}>
+                      <span>🗺️</span>
+                      <span>Знайти на карті за назвою</span>
+                    </button>
+                  </div>
+                )}
+              </div>
 
-              <label className="field">
-                <span className="field-label">Мила записка внизу квитка</span>
-                <textarea
-                  className="textarea"
-                  value={invite.ticket.note || ''}
-                  onChange={(e) => updateTicket({ note: e.target.value })}
-                />
-              </label>
+              {textField('Мила записка внизу квитка', invite.ticket.note ?? '', (note) => updateTicket({ note }), {
+                multiline: true,
+              })}
 
-              <label className="field">
-                <span className="field-label">
-                  <span>Твій Telegram Chat ID для сповіщень</span>
-                  <span style={{ fontWeight: 600, opacity: 0.75 }}>(дізнатись у бота командою /start)</span>
-                </span>
-                <input
-                  className="input"
-                  placeholder="Наприклад: 123456789"
-                  value={creatorChatId}
-                  onChange={(e) => setCreatorChatId(e.target.value)}
-                />
-              </label>
-
-              {!serverConfig.persistent && (
-                <div className="info-banner">
-                  Зараз активний статичний режим (наприклад, GitHub Pages). Тексти, етапи, тема й квиток
-                  зберігаються прямо в посиланні. Для завантаження фото/голосових/кружків і миттєвих сповіщень у
-                  Telegram — задеплой на Cloudflare Workers (інструкція в <code>README.md</code>).
-                </div>
+              {serverConfig.persistent ? (
+                <label className="field">
+                  <span className="field-label">
+                    <span>Твій Telegram Chat ID для сповіщень</span>
+                    <span style={{ fontWeight: 600, opacity: 0.75 }}>(дізнатись у бота командою /start)</span>
+                  </span>
+                  <input
+                    className="input"
+                    placeholder="Наприклад: 123456789"
+                    value={creatorChatId}
+                    onChange={(e) => setCreatorChatId(e.target.value)}
+                  />
+                </label>
+              ) : (
+                <>
+                  <label className="field">
+                    <span className="field-label">Твій username у Telegram</span>
+                    <input
+                      className="input"
+                      placeholder="username"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      value={invite.senderUsername || ''}
+                      onChange={(e) =>
+                        update({
+                          senderUsername: e.target.value.replace(/^.*t\.me\//i, '').replace(/\W/g, ''),
+                        })
+                      }
+                    />
+                  </label>
+                  <div className="info-banner">
+                    На квитку буде кнопка відповіді: вона відкриє чат із тобою, де вибір уже вписаний у
+                    повідомлення, лишиться його надіслати. Без username людина обиратиме чат сама.
+                  </div>
+                </>
               )}
 
               <button
@@ -1063,7 +1202,7 @@ export function Constructor({
               <ArrowRight size={17} />
             </button>
           ) : (
-            <button type="button" className="btn btn-dark" onClick={() => onOpenViewer(invite)}>
+            <button type="button" className="btn btn-primary" onClick={() => onOpenViewer(invite)}>
               <ExternalLink size={16} />
               На весь екран
             </button>
@@ -1075,7 +1214,7 @@ export function Constructor({
       <aside className="preview-col">
         <div className="preview-label">
           <span>Живе превʼю Mini App</span>
-          <span style={{ color: 'var(--accent-strong)' }}>інтерактивне ✨</span>
+          <span style={{ color: 'var(--on-bg-accent, var(--accent-strong))' }}>інтерактивне ✨</span>
         </div>
 
         <div className="iphone-frame" data-theme={invite.theme}>
@@ -1091,18 +1230,20 @@ export function Constructor({
         </div>
 
         <div className="preview-jump-bar">
-          {PREVIEW_JUMPS.map((j) => (
+          {PREVIEW_JUMPS.filter(({ id }) => id !== 'other' || invite.ticket.otherDay).map((j) => (
             <button
               key={j.id}
               type="button"
               className={`jump-pill ${activePreviewStep === j.id ? 'active' : ''}`}
-              onClick={() => jumpPreview(j.id, j.id === 'stages' ? 0 : undefined)}
+              onClick={() => jumpPreview(j.id)}
             >
               {j.label}
             </button>
           ))}
         </div>
       </aside>
+
+      {picker && <EmojiPicker {...picker} onClose={() => setPicker(null)} />}
 
       {/* PUBLISH MODAL */}
       {publishedMeta && (
@@ -1118,80 +1259,48 @@ export function Constructor({
             </button>
 
             <div style={{ textAlign: 'center', marginBottom: 16 }}>
-              <div style={{ fontSize: '2.5rem', marginBottom: 6 }}>💌</div>
+              <div style={{ display: 'grid', placeItems: 'center', marginBottom: 6 }}>
+                <CatSticker id="couple-hearts" size={96} />
+              </div>
               <h2 className="panel-title" style={{ fontSize: '1.35rem' }}>
                 Запрошення готове!
               </h2>
               <p className="panel-sub" style={{ marginBottom: 0 }}>
-                Надішли це посилання у Telegram — воно відкриється прямо в Telegram Web і на телефоні.
+                Воно відкриється і в Telegram, і у звичайному браузері.
               </p>
             </div>
 
-            {publishedMeta.tgUrl && (
-              <>
-                <div className="field-label">Telegram Mini App посилання (найкраще для Telegram)</div>
-                <div className="share-box">
-                  <span className="share-url">{publishedMeta.tgUrl}</span>
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    onClick={() => copyText(publishedMeta.tgUrl!)}
-                  >
-                    <Copy size={14} />
-                    Копіювати
-                  </button>
-                </div>
-              </>
-            )}
-
-            <div className="field-label" style={{ marginTop: 10 }}>
-              Веб-посилання (для браузера і Telegram Web)
-            </div>
-            <div className="share-box">
-              <span className="share-url">{publishedMeta.shareUrl}</span>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => copyText(publishedMeta.shareUrl)}
-              >
-                <Copy size={14} />
-                Копіювати
+            <button
+              type="button"
+              className="btn btn-primary btn-full"
+              onClick={() =>
+                openExternalUrl(buildTelegramShareUrl(readyUrl, 'Маю для тебе особливе запрошення 💌'))
+              }
+            >
+              <Send size={16} />
+              Надіслати в Telegram
+            </button>
+            <div className="viewer-btn-row" style={{ marginTop: 10 }}>
+              <button type="button" className="btn btn-secondary" onClick={() => copyLink(readyUrl)}>
+                <Copy size={16} />
+                Копіювати посилання
               </button>
-            </div>
-
-            {publishedMeta.isStatic && invite.media.url && (
-              <div className="info-banner" style={{ marginTop: 10 }}>
-                У статичному режимі власне фото/аудіо/кружок видно лише в цьому браузері. Щоб передавати
-                медіа за посиланням — задеплой Cloudflare Worker (усе безкоштовно).
-              </div>
-            )}
-
-            <div className="viewer-btn-row" style={{ marginTop: 16 }}>
+              {publishedMeta.tgUrl && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => copyLink(publishedMeta.shareUrl)}
+                >
+                  <Copy size={16} />
+                  Копіювати для браузера
+                </button>
+              )}
               <button
                 type="button"
-                className="btn btn-primary"
-                onClick={() => {
-                  const target = publishedMeta.tgUrl || publishedMeta.shareUrl;
-                  openExternalUrl(
-                    buildTelegramShareUrl(target, `Я підготував для тебе особливе запрошення 💌`),
-                  );
-                }}
+                className="btn btn-secondary"
+                onClick={() => onOpenViewer(publishedMeta.invite)}
               >
-                <Send size={16} />
-                Надіслати в Telegram
-              </button>
-              <button
-                type="button"
-                className="btn btn-dark"
-                onClick={() => {
-                  const target = publishedMeta;
-                  setPublishedMeta(null);
-                  if (!target.isStatic && target.id) {
-                    window.history.pushState({}, '', `/i/${target.id}`);
-                  }
-                  onOpenViewer(target.invite);
-                }}
-              >
+                <ExternalLink size={16} />
                 Відкрити
               </button>
             </div>

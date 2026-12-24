@@ -1,8 +1,8 @@
 /**
- * Стискає завантажене фото на клієнті (до 900px, WebP/JPEG),
+ * Стискає завантажене фото на клієнті (до 900px, JPEG),
  * щоб воно миттєво відкривалося в Telegram Web і легко лягало у Cloudflare KV.
  */
-export async function compressImageFile(file: File, maxSize = 900, quality = 0.82): Promise<Blob> {
+export async function compressImageFile(file: Blob, maxSize = 900, quality = 0.82): Promise<Blob> {
   const dataUrl = await readAsDataUrl(file);
   const img = await loadImage(dataUrl);
   const ratio = Math.min(1, maxSize / Math.max(img.width, img.height));
@@ -25,7 +25,7 @@ export async function compressImageFile(file: File, maxSize = 900, quality = 0.8
   });
 }
 
-export function readAsDataUrl(blob: Blob): Promise<string> {
+function readAsDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));

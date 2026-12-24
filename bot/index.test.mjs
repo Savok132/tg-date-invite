@@ -1,0 +1,356 @@
+import assert from 'node:assert/strict';
+import { beforeEach, test } from 'node:test';
+import { eventDates } from '../src/lib/calendar.ts';
+import { decodeInvitePayloadAsync, encodeInviteCompactAsync, fromCompact, toCompact } from '../src/lib/codec.ts';
+import { createDefaultInvite, createNewInvite, futureDateIso } from '../src/lib/defaults.ts';
+import { formatTicketDate } from '../src/lib/id.ts';
+import { MAX_OPTIONS, newStage, START_OPTIONS, TEMPLATES } from '../src/lib/library.ts';
+import { buildTelegramShareUrl } from '../src/lib/telegram.ts';
+
+process.env.TELEGRAM_BOT_TOKEN = 'test';
+process.env.APP_URL = 'https://example.com/invite';
+const { encodeCompact, handleCallback, handleMessage, parseCustomOptions, parseDate, parseTime, splitEmoji } =
+  await import('./index.mjs');
+
+let calls = [];
+let failSending = false;
+let editError = '';
+let networkFails = 0;
+globalThis.fetch = async (url, init) => {
+  if (networkFails-- > 0) throw new TypeError('fetch failed');
+  const method = String(url).split('/').pop();
+  calls.push({ method, ...JSON.parse(init.body) });
+  if (editError && method === 'editMessageText') return Response.json({ ok: false, description: editError });
+  return Response.json({ ok: !(failSending && method === 'sendMessage'), result: {} });
+};
+
+const user = { id: 1, first_name: 'Іван', username: 'ivan_test' };
+const chat = { id: 1, type: 'private' };
+let state;
+beforeEach(() => {
+  calls = [];
+  failSending = false;
+  editError = '';
+  networkFails = 0;
+  state = { offset: 0, sessions: {} };
+});
+
+const say = (text, extra) => handleMessage(state, { chat, from: user, text, ...extra });
+const press = (data) => handleCallback(state, { id: '1', from: user, message: { chat, message_id: 7 }, data });
+const session = () => state.sessions[chat.id];
+const buttons = () => calls.at(-1).reply_markup.inline_keyboard.flat();
+const labels = () => buttons().map((b) => b.text);
+const methods = () => calls.map((c) => c.method);
+
+/** Відповідає кнопками аж до програми, а із шаблоном — до готового запрошення */
+async function answer(start = 'wiz:start') {
+  for (const data of [start, 'skip:who', `dt:${futureDateIso(2)}`, 'tm:19:00', 'loc:park']) await press(data);
+}
+
+/** Запрошення з останнього повідомлення бота, прочитане кодеком сайту */
+async function lastInvite() {
+  const { url } = buttons().find((b) => b.text.includes('Подивитись')).web_app;
+  return decodeInvitePayloadAsync(new URL(url).searchParams.get('d'));
+}
+
+test('чотири питання дають запрошення, яке сайт читає без втрат', async () => {
+  const date = futureDateIso(3);
+  await say('/new');
+  await say('Оля');
+  await say(`${date.slice(8)}.${date.slice(5, 7)} о 9.05`);
+  await say('Кавʼярня на розі');
+  await press('set:food');
+  await say('🏳️‍🌈 Парад; 1 година прогулянки');
+  await press('done:plan');
+
+  const invite = await lastInvite();
+  assert.deepEqual([invite.recipientName, invite.senderName, invite.senderUsername], ['Оля', 'Іван', 'ivan_test']);
+  assert.deepEqual([invite.questionText, invite.theme, invite.dodgingNo], ['Ти підеш зі мною на побачення?', 'rose', true]);
+  assert.deepEqual(
+    invite.stages.map((s) => [s.title, s.options.length, s.options[0].emoji, s.options[0].label, s.own]),
+    [
+      ['Що будемо їсти?', START_OPTIONS, '🍕', 'Піца', true],
+      ['Що оберемо?', 2, '🏳️‍🌈', 'Парад', true],
+    ],
+  );
+  const { ticket } = invite;
+  assert.deepEqual([ticket.date, ticket.time, ticket.locationEmoji, ticket.location], [date, '09:05', '☕', 'Кавʼярня на розі']);
+  assert.equal(ticket.otherDay, true);
+  assert.equal(session(), undefined);
+
+  // Перше повідомлення чисте, щоб його переслати; кнопки — у другому
+  const [clean, summary] = calls.slice(-2);
+  assert.equal(clean.reply_markup, undefined);
+  const [, link] = clean.text.match(/^Маю для тебе особливе запрошення 💌\n\n<a href="([^"]+)"><b>Відкрити запрошення<\/b><\/a>$/);
+  const [[send], [edit]] = summary.reply_markup.inline_keyboard;
+  assert.equal(send.style, 'primary');
+  assert.equal(edit.web_app.url, link.replace('?d=', '?edit='));
+
+  // Друге натискання на «Готово» не починає нове запрошення
+  calls = [];
+  await press('done:plan');
+  assert.deepEqual(methods(), ['answerCallbackQuery']);
+  assert.match(calls[0].text, /вже не діє/);
+});
+
+test('шаблон питає, кого, коли й де, а місце лише підказує', async () => {
+  await say('/start');
+  const menu = buttons().map((b) => b.callback_data);
+  for (const { id, title, place, question } of TEMPLATES) {
+    assert.ok(menu.includes(`tpl:${id}`), id);
+    await answer(`tpl:${id}`);
+    const { senderName, questionText, stages, ticket } = await lastInvite();
+    assert.deepEqual([senderName, questionText, stages.length], ['Іван', question, 2], id);
+    assert.deepEqual([ticket.title, ticket.date, ticket.location], [title, futureDateIso(2), 'Парк у центрі'], id);
+
+    for (const data of [`tpl:${id}`, 'skip:who', `dt:${futureDateIso(2)}`, 'tm:19:00']) await press(data);
+    assert.ok(labels()[0].endsWith(place), id);
+    await press('keep:place');
+    assert.equal((await lastInvite()).ticket.location, place);
+  }
+});
+
+test('«← Назад» веде на крок раніше, а відповідь лишається кнопкою', async () => {
+  await say('/new');
+  await say('Оля');
+  await press(`dt:${futureDateIso(9)}`);
+  await say('19:15');
+  await say('Кавʼярня на розі');
+  const before = structuredClone(session().draft);
+  for (const step of ['place', 'hour', 'day', 'who']) {
+    await press(buttons().at(-1).callback_data);
+    assert.equal(session().step, step);
+    assert.equal(buttons()[0].callback_data, `keep:${step}`);
+    assert.equal(calls.at(-1).method, 'editMessageText', 'питання змінюється в тому самому повідомленні');
+  }
+  for (let i = 0; i < 4; i++) await press(buttons()[0].callback_data);
+  assert.equal(session().step, 'plan');
+  assert.deepEqual(session().draft, before);
+
+  await press('go:who');
+  await press(buttons().at(-1).callback_data);
+  assert.equal(session(), undefined);
+  assert.equal(buttons()[0].callback_data, 'wiz:start', 'з першого кроку — у меню');
+});
+
+test('галочки додають і прибирають набори, свої варіанти теж', async () => {
+  const titles = () => session().draft.st.map(([title]) => title);
+  await answer();
+  assert.ok(labels().includes('Без програми ⏭️'));
+  for (const id of ['food', 'fun', 'food']) await press(`set:${id}`);
+  assert.deepEqual(titles(), ['Чим займемося?']);
+  assert.deepEqual(labels().filter((text) => text.startsWith('✅')), ['✅ Дозвілля']);
+  assert.ok(labels().includes('Готово'));
+
+  for (const own of ['Піца', 'Кіно', 'Парк']) await say(own);
+  assert.deepEqual(titles(), ['Чим займемося?', 'Що оберемо?', 'Що зробимо після?']);
+  assert.equal(session().draft.st[2][1][0][1], 'Парк');
+  await press('set:own1');
+  assert.deepEqual(titles(), ['Чим займемося?', 'Що зробимо після?']);
+
+  // Без програми запрошення теж повне: після «Так» одразу квиток
+  await answer();
+  await press('done:plan');
+  assert.deepEqual((await lastInvite()).stages, []);
+});
+
+test('/start пропонує продовжити незакінчене запрошення', async () => {
+  await say('/new');
+  await say('<Оля>');
+  await say('/start');
+  assert.match(calls.at(-1).text, /&lt;Оля&gt;/);
+  const [resume, restart] = buttons();
+  await press(resume.callback_data);
+  assert.deepEqual([session().step, session().draft.r], ['day', '<Оля>']);
+  await press(restart.callback_data);
+  assert.equal(session(), undefined);
+  assert.equal(buttons()[0].callback_data, 'wiz:start');
+
+  // У щойно початому ще нема чого продовжувати
+  await say('/new');
+  await say('/start');
+  assert.equal(session(), undefined);
+});
+
+test('чернетка попередньої версії бота починається заново', async () => {
+  const old = { step: 'location', draft: { r: 'Оля', st: [['Їжа', [['🍕', 'Піца']]]] } };
+  state.sessions[chat.id] = structuredClone(old);
+  await say('Кавʼярня');
+  assert.equal(session(), undefined);
+  assert.equal(buttons()[0].callback_data, 'wiz:start');
+
+  state.sessions[chat.id] = structuredClone(old);
+  calls = [];
+  await press('th:mint');
+  assert.equal(session(), undefined);
+  assert.deepEqual(methods(), ['answerCallbackQuery']);
+});
+
+test('точка й посилання з карт дають на квитку кнопку «Карта»', async () => {
+  await press('wiz:start');
+  const point = { latitude: 50.45, longitude: 30.52 };
+  const pointUrl = 'https://www.google.com/maps/search/?api=1&query=50.45%2C30.52';
+  for (const [text, extra, expected] of [
+    [undefined, { location: point }, ['📍', 'Місце на карті', pointUrl]],
+    [undefined, { location: point, venue: { title: 'Кавʼярня' } }, ['☕', 'Кавʼярня', pointUrl]],
+    ['Піцерія\nвул. Довга, 1\nhttps://maps.app.goo.gl/abc', {}, ['🍕', 'Піцерія вул. Довга, 1', 'https://maps.app.goo.gl/abc']],
+    ['Абвгд', {}, ['📍', 'Абвгд', undefined]],
+  ]) {
+    session().step = 'place';
+    await say(text, extra);
+    const { le, lo, lu } = session().draft;
+    assert.deepEqual([le, lo, lu], expected);
+  }
+  assert.deepEqual(parseCustomOptions('Абвгд'), [['✨', 'Абвгд']]);
+});
+
+test('невдала відповідь і старі кнопки повторюють крок, а не гублять чернетку', async () => {
+  await say('/new');
+  await say(undefined, { sticker: {} });
+  assert.equal(session().step, 'who');
+  await say('Оля');
+  for (const bad of ['31.02.2099', 'завтра', '18:30', `${futureDateIso(1)} 25:00`]) {
+    await say(bad);
+    assert.equal(session().step, 'day', bad);
+  }
+  for (const data of ['med:cats', 'set:classic', 'loc:cafe', 'go:dodge', 'keep:plan', 'keep:hour']) {
+    await press(data);
+    assert.equal(session().step, 'day', data);
+  }
+  await press('dt:2020-01-01');
+  assert.equal(session().step, 'day');
+  assert.match(calls.at(-1).text, /вже минула/);
+
+  // «Готово» з давнього повідомлення не пропускає питань
+  await press('done:plan');
+  assert.equal(session().step, 'day');
+
+  await answer();
+  failSending = true;
+  await press('done:plan');
+  assert.ok(session(), 'чернетка лишається, якщо Telegram не прийняв повідомлення');
+});
+
+test('подвійне натискання не дублює питання, а незмінне повідомлення замінює нове', async () => {
+  await press('wiz:start');
+  calls = [];
+  editError = 'Bad Request: message is not modified';
+  await press('skip:who');
+  assert.deepEqual(methods(), ['answerCallbackQuery', 'editMessageText']);
+  editError = "Bad Request: message can't be edited";
+  await press('skip:who');
+  assert.equal(calls.at(-1).method, 'sendMessage');
+});
+
+test('на сьогодні бот пропонує лише час, який ще попереду', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-23T18:10') });
+  for (const data of ['wiz:start', 'skip:who', 'dt:2026-12-23']) await press(data);
+  assert.deepEqual(labels(), ['18:30', '19:00', '19:30', '20:00', '21:00', '← Назад']);
+});
+
+test('у посиланнях «поділитися» пробіли не стають плюсами', async () => {
+  await answer('tpl:dinner');
+  const fromBot = buttons()[0].url;
+  const fromSite = buildTelegramShareUrl('https://example.com/', 'Я кажу ТАК на «Романтичний вечір»');
+  for (const url of [fromBot, fromSite]) assert.match(url, /^https:\/\/t\.me\/share\/url\?url=[^+]+%20[^+]+$/);
+});
+
+test('збій мережі: повідомлення надсилається ще раз', async () => {
+  networkFails = 1;
+  await say('/cancel');
+  assert.deepEqual(calls.map((c) => c.method), ['sendMessage']);
+});
+
+test('конструктор із клавіатури повертає посилання в чат', async () => {
+  const invite = { ...createDefaultInvite(), recipientName: '<Оля>', senderUsername: 'ivan_test' };
+  const url = `https://evil.example/?d=${await encodeInviteCompactAsync(invite)}`;
+  await say(undefined, { web_app_data: { data: JSON.stringify({ url }) } });
+  assert.match(calls.at(-1).text, /&lt;Оля&gt;/);
+  assert.doesNotMatch(JSON.stringify(calls.at(-1)), /evil\.example/);
+  assert.equal((await lastInvite()).recipientName, '<Оля>');
+
+  await say(undefined, { web_app_data: { data: 'зламано' } });
+  assert.match(calls.at(-1).text, /Не вдалося прочитати/);
+});
+
+test('у групах бот мовчить', async () => {
+  const group = { id: -5, type: 'group' };
+  await handleMessage(state, { chat: group, from: user, text: '/start' });
+  await handleCallback(state, { id: '1', from: user, message: { chat: group }, data: 'wiz:start' });
+  assert.equal(calls.length, 0);
+});
+
+test('розбір дати, часу й емодзі', () => {
+  assert.equal(parseDate('25.12.2099'), '2099-12-25');
+  assert.equal(parseDate('5/1/99'), '2099-01-05');
+  assert.equal(parseDate(futureDateIso(0)), futureDateIso(0));
+  for (const bad of ['31.02.2099', '25.13.2099', '2020-01-01', '1.1.202', 'завтра']) {
+    assert.equal(parseDate(bad), null, bad);
+  }
+  assert.equal(parseTime('9.05'), '09:05');
+  for (const bad of ['24:00', '18:60', '7', '118:30']) assert.equal(parseTime(bad), null, bad);
+  assert.deepEqual(splitEmoji('❤️Серце', '✨'), ['❤️', 'Серце']);
+  assert.deepEqual(splitEmoji('2 піци', '✨'), ['✨', '2 піци']);
+  assert.deepEqual(splitEmoji('Піца 🍕', '✨'), ['🍕', 'Піца']);
+  assert.deepEqual(parseCustomOptions('Піца, 🍰 Торт, Суші 🍙')[2], ['🍙', 'Суші']);
+  assert.equal(parseCustomOptions('1,2,3,4,5,6,7,8,9').length, MAX_OPTIONS);
+});
+
+test('дата без року — найближча, а на квитку — з днем тижня', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-23T12:00') });
+  assert.equal(parseDate('23.12'), '2026-12-23');
+  assert.equal(parseDate('5.1'), '2027-01-05');
+  assert.equal(parseDate('31.02'), null);
+  assert.equal(formatTicketDate('2027-01-16'), 'субота, 16 січня');
+});
+
+test('сайт зберігає свої підписи й порожні поля, а старі посилання відкриваються', async () => {
+  const invite = createDefaultInvite();
+  invite.questionYesLabel = 'Авжеж';
+  invite.questionNoLabel = 'Нізащо';
+  invite.introHint = '';
+  invite.ticket = { ...invite.ticket, header: 'квиток', time: '', note: '' };
+  const decoded = await decodeInvitePayloadAsync(await encodeInviteCompactAsync(invite));
+  assert.equal(decoded.questionYesLabel, 'Авжеж');
+  assert.equal(decoded.questionNoLabel, 'Нізащо');
+  assert.equal(decoded.introHint, '');
+  assert.deepEqual([decoded.ticket.header, decoded.ticket.time, decoded.ticket.note], ['квиток', '', '']);
+
+  const old = { r: 'Оля', q: 'Підемо?', mt: 'image', mp: 'cats', st: [['Їжа', [['🍕', 'Піца']]]], dt: '2026-01-02' };
+  const opened = await decodeInvitePayloadAsync(encodeCompact(old));
+  assert.equal(opened.questionYesLabel, 'Звісно');
+  assert.equal(opened.ticket.date, '2026-01-02');
+  assert.equal(opened.stages[0].options[0].label, 'Піца');
+
+  for (const broken of ['', 'z', 'zAAAA', 'jbm90', 'k3j4h5g6']) {
+    assert.equal(await decodeInvitePayloadAsync(broken), null, broken);
+  }
+});
+
+test('дозволи й дати на вибір їдуть у посиланні, а старі запрошення їх не отримують', async () => {
+  const allowed = ({ stages, ticket }) => [stages.map((s) => [s.multiple, s.own]), ticket.extraDates, ticket.otherDay];
+  const old = { q: 'Підемо?', st: [['Їжа', [['🍕', 'Піца']]]], dt: '2026-01-02' };
+  assert.deepEqual(allowed(fromCompact(old)), [[[false, false]], [], false]);
+  // Стандартне запрошення досі дає те саме посилання, що й до появи дозволів
+  const { st, ds, od } = toCompact(createDefaultInvite());
+  assert.deepEqual([st.map((stage) => stage.length), ds, od], [[2, 2], undefined, undefined]);
+
+  const pairs = [[false, false], [true, false], [false, true], [true, true]];
+  const dates = ['2027-01-16', '2027-01-17', '2027-01-23'];
+  const invite = createNewInvite();
+  invite.stages = pairs.map(([multiple, own]) => ({ ...newStage('Їжа', ['Піца']), multiple, own }));
+  invite.ticket.extraDates = dates;
+  const decoded = await decodeInvitePayloadAsync(await encodeInviteCompactAsync(invite));
+  assert.deepEqual(allowed(decoded), [pairs, dates, true]);
+  assert.deepEqual(toCompact(decoded), toCompact(invite));
+
+  const { ticket } = fromCompact({ ds: ['завтра', 5, null, ...dates, '2027-01-24'] });
+  assert.deepEqual(ticket.extraDates, dates);
+});
+
+test('подія в календарі', () => {
+  const ticket = { date: '2026-12-31', time: '23:30' };
+  assert.deepEqual(eventDates(ticket), ['20261231T233000', '20270101T013000']);
+  assert.deepEqual(eventDates({ ...ticket, time: '00:30' }), ['20261231T003000', '20261231T023000']);
+  assert.deepEqual(eventDates({ ...ticket, time: '' }), ['20261231', '20270101']);
+});

@@ -15,14 +15,14 @@
   }
 }
 
-@keyframes pixelPulse {
+@keyframes softPulse {
   0%,
   100% {
-    opacity: 0.14;
+    opacity: 0.22;
     transform: scale(1);
   }
   50% {
-    opacity: 0.42;
+    opacity: 0.55;
     transform: scale(1.08);
   }
 }
@@ -40,16 +40,6 @@
   }
   42% {
     transform: scale(1.07);
-  }
-}
-
-@keyframes arrowBob {
-  0%,
-  100% {
-    transform: translateY(0);
-  }
-  50% {
-    transform: translateY(-7px);
   }
 }
 
@@ -137,16 +127,6 @@
   }
 }
 
-@keyframes gentlePulse {
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 var(--accent-glow);
-  }
-  50% {
-    box-shadow: 0 0 0 12px rgba(255, 77, 141, 0);
-  }
-}
-
 @keyframes recDot {
   0%,
   100% {
@@ -154,16 +134,6 @@
   }
   50% {
     opacity: 0.25;
-  }
-}
-
-@keyframes barBounce {
-  0%,
-  100% {
-    transform: scaleY(0.35);
-  }
-  50% {
-    transform: scaleY(1);
   }
 }
 

@@ -16,7 +16,7 @@ export function AudioSkinPreview({ theme, title }: { theme: AudioTheme; title?: 
       <div style={{ height: 78, width: '100%', display: 'grid', placeItems: 'center' }}>
         <div
           className="vinyl-disc playing"
-          style={{ width: 72, height: 72, animationPlayState: 'running', boxShadow: '0 8px 18px -6px rgba(15,16,28,0.45)' }}
+          style={{ width: 72, height: 72, animationPlayState: 'running', boxShadow: '0 8px 18px -8px rgba(74,59,71,0.45)' }}
         >
           <div className="vinyl-label" style={{ width: 28, height: 28 }}>
             <Heart size={12} fill="currentColor" />
@@ -75,6 +75,7 @@ export function MediaDisplay({ media, compact = false }: MediaDisplayProps) {
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(media.durationSec || 12);
   const [muted, setMuted] = useState(false);
+  const [brokenUrl, setBrokenUrl] = useState('');
 
   useEffect(() => {
     return () => {
@@ -87,9 +88,15 @@ export function MediaDisplay({ media, compact = false }: MediaDisplayProps) {
     setIsPlaying(false);
     setProgress(0);
     setCurrentTime(0);
+    setDuration(media.durationSec || 12);
     stopSynthRef.current?.();
     stopSynthRef.current = null;
-  }, [media.type, media.url, media.audioTheme]);
+  }, [media.type, media.url, media.audioTheme, media.durationSec]);
+
+  // У щойно записаних файлах тривалість Infinity: тоді лишаємо виміряну під час запису
+  const readDuration = (el: HTMLMediaElement) => {
+    if (Number.isFinite(el.duration)) setDuration(el.duration);
+  };
 
   // Синтезована мелодія для демо, якщо своє голосове ще не додано
   useEffect(() => {
@@ -118,18 +125,21 @@ export function MediaDisplay({ media, compact = false }: MediaDisplayProps) {
   }, [media.type, media.url, isPlaying]);
 
   if (media.type === 'image') {
+    // Фото з чужого сайту можуть прибрати: тоді показуємо наліпку, а не зламану картинку
+    if (!media.url || media.url === brokenUrl) {
+      return <PresetArtwork preset={media.preset || 'cats'} compact={compact} />;
+    }
     return (
       <div
         className="media-photo-ring"
         style={compact ? { width: 148, height: 148 } : undefined}
       >
-        {media.url ? (
-          <img src={media.url} alt="Фото запрошення" className="media-photo-img" />
-        ) : (
-          <div className="media-photo-img" style={{ overflow: 'hidden' }}>
-            <PresetArtwork preset={media.preset || 'cats'} />
-          </div>
-        )}
+        <img
+          src={media.url}
+          alt="Фото запрошення"
+          className="media-photo-img"
+          onError={() => setBrokenUrl(media.url!)}
+        />
       </div>
     );
   }
@@ -161,7 +171,7 @@ export function MediaDisplay({ media, compact = false }: MediaDisplayProps) {
             cx="106"
             cy="106"
             r={r}
-            stroke="rgba(255, 77, 141, 0.2)"
+            stroke="var(--accent-soft)"
             strokeWidth="5"
             fill="none"
           />
@@ -189,12 +199,10 @@ export function MediaDisplay({ media, compact = false }: MediaDisplayProps) {
                 playsInline
                 loop
                 muted={muted}
-                onTimeUpdate={(e) => {
-                  const v = e.currentTarget;
-                  if (v.duration) {
-                    setProgress((v.currentTime / v.duration) * 100);
-                  }
-                }}
+                onLoadedMetadata={(e) => readDuration(e.currentTarget)}
+                onTimeUpdate={(e) =>
+                  setProgress(Math.min(100, (e.currentTarget.currentTime / duration) * 100))
+                }
                 onEnded={() => setIsPlaying(false)}
               />
               {!isPlaying && (
@@ -204,7 +212,7 @@ export function MediaDisplay({ media, compact = false }: MediaDisplayProps) {
                       width: 56,
                       height: 56,
                       borderRadius: '50%',
-                      background: 'rgba(255,77,141,0.9)',
+                      background: 'var(--candy-top)',
                       display: 'grid',
                       placeItems: 'center',
                       boxShadow: '0 8px 20px rgba(0,0,0,0.3)',
@@ -229,7 +237,7 @@ export function MediaDisplay({ media, compact = false }: MediaDisplayProps) {
           ) : (
             <div className="circle-placeholder">
               <Video size={34} />
-              <span>Тут буде твій відео-кружок</span>
+              <span>Тут буде твій відеокружок</span>
             </div>
           )}
         </div>
@@ -260,11 +268,11 @@ export function MediaDisplay({ media, compact = false }: MediaDisplayProps) {
           ref={audioRef}
           src={media.url}
           preload="metadata"
-          onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 0)}
+          onLoadedMetadata={(e) => readDuration(e.currentTarget)}
           onTimeUpdate={(e) => {
-            const a = e.currentTarget;
-            setCurrentTime(a.currentTime);
-            if (a.duration) setProgress((a.currentTime / a.duration) * 100);
+            const { currentTime: now } = e.currentTarget;
+            setCurrentTime(now);
+            setProgress(Math.min(100, (now / duration) * 100));
           }}
           onEnded={() => {
             setIsPlaying(false);
@@ -285,7 +293,7 @@ export function MediaDisplay({ media, compact = false }: MediaDisplayProps) {
           <svg className={`vinyl-arm ${isPlaying ? 'playing' : ''}`} viewBox="0 0 54 82" fill="none">
             <circle cx="42" cy="10" r="8" fill="#d7d9e4" stroke="#9aa0b8" strokeWidth="2" />
             <path d="M42 12 L24 58 L18 68" stroke="#c3c7d6" strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round" />
-            <rect x="11" y="64" width="12" height="10" rx="3" transform="rotate(-24 17 69)" fill="#ff4d8d" />
+            <rect x="11" y="64" width="12" height="10" rx="3" transform="rotate(-24 17 69)" fill="var(--accent)" />
           </svg>
         </div>
       )}
@@ -321,10 +329,10 @@ export function MediaDisplay({ media, compact = false }: MediaDisplayProps) {
         <div
           className="audio-bar"
           onClick={(e) => {
-            if (!media.url || !audioRef.current || !audioRef.current.duration) return;
+            if (!audioRef.current) return;
             const rect = e.currentTarget.getBoundingClientRect();
             const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
-            audioRef.current.currentTime = ratio * audioRef.current.duration;
+            audioRef.current.currentTime = ratio * duration;
           }}
         >
           <div className="audio-bar-fill" style={{ width: `${progress}%` }} />
@@ -333,7 +341,7 @@ export function MediaDisplay({ media, compact = false }: MediaDisplayProps) {
       </div>
 
       {!media.url && (
-        <span className="audio-hint">Натисни ▶, щоб послухати демо-мелодію (або запиши своє голосове)</span>
+        <span className="audio-hint">Натисни ▶, щоб послухати мелодію</span>
       )}
     </div>
   );

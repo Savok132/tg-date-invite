@@ -17,9 +17,17 @@ export function formatDuration(seconds: number): string {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
+/** Пошук на карті за назвою місця або координатами «50.45,30.52» */
+export function mapSearchUrl(place: string): string {
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place.trim())}`;
+}
+
+export const isIsoDate = (value: string): boolean => /^\d{4}-\d{2}-\d{2}$/.test(value);
+
+/** 2027-01-16 → «субота, 16 січня» */
 export function formatTicketDate(isoDate: string): string {
   if (!isoDate) return 'Скоро';
-  const match = isoDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (!match) return isoDate;
-  return `${match[3]}.${match[2]}.${match[1].slice(2)}`;
+  const date = new Date(`${isoDate}T00:00`);
+  if (Number.isNaN(date.getTime())) return isoDate;
+  return date.toLocaleDateString('uk-UA', { weekday: 'long', day: 'numeric', month: 'long' });
 }

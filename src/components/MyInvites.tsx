@@ -1,24 +1,26 @@
 import { useEffect, useState } from 'react';
-import { Copy, ExternalLink, RefreshCw, Send, Trash2 } from 'lucide-react';
-import type { InviteConfig, InviteResponse, SavedInviteMeta, ServerConfig } from '../types/invite';
+import { Copy, ExternalLink, Pencil, RefreshCw, Send, Trash2 } from 'lucide-react';
+import type { InviteConfig, InviteResponse, SavedInviteMeta } from '../types/invite';
+import { choiceText } from '../lib/answer';
 import { deleteSavedInvite, fetchInviteResponses } from '../lib/api';
 import { formatTicketDate } from '../lib/id';
-import { buildTelegramShareUrl, openExternalUrl } from '../lib/telegram';
+import { buildTelegramShareUrl, copyText, openExternalUrl } from '../lib/telegram';
+import { CatSticker } from './CatSticker';
 
 interface MyInvitesProps {
   items: SavedInviteMeta[];
-  serverConfig: ServerConfig;
   onRefreshList: () => void;
   onOpenViewer: (invite: InviteConfig) => void;
+  onEdit: (invite: InviteConfig) => void;
   onCreateNew: () => void;
-  onToast: (msg: string) => void;
+  onToast: (msg: string, undo?: () => void) => void;
 }
 
 export function MyInvites({
   items,
-  serverConfig,
   onRefreshList,
   onOpenViewer,
+  onEdit,
   onCreateNew,
   onToast,
 }: MyInvitesProps) {
@@ -43,14 +45,8 @@ export function MyInvites({
     if (items.length) void loadAllResponses();
   }, [items.length]);
 
-  const copy = async (url: string) => {
-    try {
-      await navigator.clipboard.writeText(url);
-      onToast('Посилання скопійовано!');
-    } catch {
-      onToast('Не вдалося скопіювати');
-    }
-  };
+  const copy = async (url: string) =>
+    onToast((await copyText(url)) ? 'Посилання скопійовано!' : 'Не вдалося скопіювати');
 
   return (
     <div className="my-layout">
@@ -66,11 +62,11 @@ export function MyInvites({
       >
         <div>
           <h1 className="studio-title">Мої запрошення</h1>
-          <p className="panel-sub" style={{ marginBottom: 0 }}>
-            Тут зберігаються створені тобою запрошення та відповіді.
+          <p className="panel-sub" style={{ marginBottom: 0, color: 'var(--on-bg-muted, var(--ink-muted))' }}>
+            Тут зберігаються запрошення, створені на цьому пристрої.
           </p>
         </div>
-        {items.length > 0 && (
+        {items.some((item) => !item.isStatic) && (
           <button type="button" className="btn btn-secondary btn-sm" onClick={loadAllResponses} disabled={loading}>
             <RefreshCw size={15} />
             {loading ? 'Оновлюю...' : 'Оновити відповіді'}
@@ -80,9 +76,11 @@ export function MyInvites({
 
       {items.length === 0 ? (
         <div className="empty-state">
-          <div style={{ fontSize: '3rem', marginBottom: 8 }}>💌</div>
-          <h2 className="panel-title">Поки ще немає запрошень</h2>
-          <p className="panel-sub">Створи перше за пару хвилин у конструкторі й відправ у Telegram!</p>
+          <div style={{ display: 'grid', placeItems: 'center', marginBottom: 8 }}>
+            <CatSticker id="couple-hearts" size={132} />
+          </div>
+          <h2 className="panel-title">Поки що немає запрошень</h2>
+          <p className="panel-sub">Створи перше за кілька хвилин у конструкторі й відправ у Telegram!</p>
           <button type="button" className="btn btn-primary" onClick={onCreateNew}>
             Створити запрошення
           </button>
@@ -98,25 +96,30 @@ export function MyInvites({
                   <div>
                     <div style={{ fontWeight: 900, fontSize: '1.08rem' }}>
                       {item.invite.ticket.locationEmoji} {item.title}
-                      {item.recipientName ? ` · для ${item.recipientName}` : ''}
+                      {item.recipientName ? ` · для: ${item.recipientName}` : ''}
                     </div>
                     <div style={{ fontSize: '0.82rem', color: 'var(--ink-muted)', fontWeight: 700, marginTop: 3 }}>
-                      📅 {formatTicketDate(item.invite.ticket.date)} о {item.invite.ticket.time} ·{' '}
-                      {item.isStatic
-                        ? 'Статичне посилання'
-                        : serverConfig.mode === 'local'
-                          ? 'Локальне запрошення'
-                          : 'Хмарне запрошення'}
+                      📅{' '}
+                      {[
+                        formatTicketDate(item.invite.ticket.date),
+                        item.invite.ticket.time,
+                        item.isStatic ? 'усе в посиланні' : 'на сервері',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
                     </div>
                   </div>
                   <button
                     type="button"
                     className="icon-btn danger"
                     aria-label="Видалити запрошення"
-                    onClick={async () => {
-                      await deleteSavedInvite(item);
+                    onClick={() => {
+                      const restore = deleteSavedInvite(item);
                       onRefreshList();
-                      onToast('Видалено');
+                      onToast('Запрошення видалено', () => {
+                        restore();
+                        onRefreshList();
+                      });
                     }}
                   >
                     <Trash2 size={17} />
@@ -133,12 +136,12 @@ export function MyInvites({
                     className="btn btn-secondary btn-sm"
                     onClick={() =>
                       openExternalUrl(
-                        buildTelegramShareUrl(targetUrl, `Я підготував для тебе особливе запрошення 💌`),
+                        buildTelegramShareUrl(targetUrl, 'Маю для тебе особливе запрошення 💌'),
                       )
                     }
                   >
                     <Send size={14} />
-                    Поділитися в TG
+                    Поділитися в Telegram
                   </button>
                   <button
                     type="button"
@@ -148,6 +151,10 @@ export function MyInvites({
                     <ExternalLink size={14} />
                     Переглянути
                   </button>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => onEdit(item.invite)}>
+                    <Pencil size={14} />
+                    Змінити копію
+                  </button>
                 </div>
 
                 {list.length > 0 ? (
@@ -155,10 +162,8 @@ export function MyInvites({
                     {list.map((r, i) => (
                       <div className="resp-card" key={r.id || i}>
                         <div style={{ fontWeight: 900, marginBottom: 4 }}>
-                          ✅{' '}
-                          {r.responderName || item.recipientName
-                            ? `${r.responderName || item.recipientName} сказала «ТАК»!`
-                            : 'Відповідь: «ТАК»!'}
+                          {r.accepted ? '✅' : '🕒'} {r.responderName || 'Відповідь'}:{' '}
+                          {r.accepted ? '«ТАК»!' : '«Хочу, але краще в інший час»'}
                           {r.dodgeCount > 0 && (
                             <span style={{ color: 'var(--accent-strong)', marginLeft: 8, fontSize: '0.8rem' }}>
                               (кнопка тікала {r.dodgeCount}×)
@@ -168,8 +173,8 @@ export function MyInvites({
                         {r.choices.length > 0 && (
                           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
                             {r.choices.map((c) => (
-                              <span key={c.stageId} className="ticket-choice-pill">
-                                {c.emoji} {c.label}
+                              <span key={`${c.stageId}-${c.optionId}`} className="ticket-choice-pill">
+                                {choiceText(c)}
                               </span>
                             ))}
                           </div>
@@ -182,7 +187,9 @@ export function MyInvites({
                   </div>
                 ) : (
                   <div style={{ fontSize: '0.82rem', color: 'var(--ink-muted)', fontWeight: 700 }}>
-                    Очікуємо відповідь…
+                    {item.isStatic
+                      ? 'Відповідь прийде тобі звичайним повідомленням у Telegram'
+                      : 'Очікуємо відповідь…'}
                   </div>
                 )}
               </article>

@@ -1,4 +1,4 @@
-import type { InviteConfig, StageChoice } from '../types/invite';
+import type { InviteConfig, StageChoice, TicketInfo } from '../types/invite';
 
 function pad(n: number): string {
   return String(n).padStart(2, '0');
@@ -11,13 +11,16 @@ function toIcsDate(date: Date): string {
   );
 }
 
-function parseStartEnd(invite: InviteConfig): { start: Date; end: Date } {
-  const [y, m, d] = (invite.ticket.date || '').split('-').map(Number);
-  const [hh, mm] = (invite.ticket.time || '19:00').split(':').map(Number);
-  const start =
-    y && m && d ? new Date(y, m - 1, d, hh || 19, mm || 0, 0) : new Date(Date.now() + 86400000);
-  const end = new Date(start.getTime() + 2 * 60 * 60 * 1000);
-  return { start, end };
+/** Початок і кінець для календаря: дві години або весь день, якщо час не вказаний */
+export function eventDates({ date, time }: TicketInfo): [start: string, end: string] {
+  const [y, m, d] = date.split('-').map(Number);
+  if (!time) {
+    return [new Date(y, m - 1, d), new Date(y, m - 1, d + 1)].map((day) =>
+      toIcsDate(day).slice(0, 8),
+    ) as [string, string];
+  }
+  const [hh, mm] = time.split(':').map(Number);
+  return [toIcsDate(new Date(y, m - 1, d, hh, mm)), toIcsDate(new Date(y, m - 1, d, hh + 2, mm))];
 }
 
 function escapeIcs(val: string): string {
@@ -38,37 +41,49 @@ function buildDescription(invite: InviteConfig, choices: StageChoice[]): string 
 }
 
 export function getGoogleCalendarUrl(invite: InviteConfig, choices: StageChoice[]): string {
-  const { start, end } = parseStartEnd(invite);
   const params = new URLSearchParams({
     action: 'TEMPLATE',
     text: `${invite.ticket.title || 'Побачення'} ${invite.ticket.locationEmoji || '💖'}`.trim(),
-    dates: `${toIcsDate(start)}/${toIcsDate(end)}`,
+    dates: eventDates(invite.ticket).join('/'),
     details: buildDescription(invite, choices),
     location: invite.ticket.location || '',
   });
   return `https://calendar.google.com/calendar/render?${params.toString()}`;
 }
 
-export function downloadIcsFile(invite: InviteConfig, choices: StageChoice[]): void {
-  const { start, end } = parseStartEnd(invite);
+export function buildIcs(invite: InviteConfig, choices: StageChoice[]): string {
+  const [start, end] = eventDates(invite.ticket);
+  const dateKind = invite.ticket.time ? '' : ';VALUE=DATE';
   const uid = `${invite.id || 'date'}-${Date.now()}@tg-date-invite`;
-  const lines = [
+  const title = escapeIcs(invite.ticket.title || 'Побачення');
+  return [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
     'PRODID:-//TG Date Invite//UK',
     'CALSCALE:GREGORIAN',
     'BEGIN:VEVENT',
     `UID:${uid}`,
-    `DTSTAMP:${toIcsDate(new Date())}`,
-    `DTSTART:${toIcsDate(start)}`,
-    `DTEND:${toIcsDate(end)}`,
-    `SUMMARY:${escapeIcs(invite.ticket.title || 'Побачення')}`,
+    // Стандарт вимагає тут саме UTC
+    `DTSTAMP:${new Date().toISOString().replace(/[-:]|\.\d+/g, '')}`,
+    `DTSTART${dateKind}:${start}`,
+    `DTEND${dateKind}:${end}`,
+    `SUMMARY:${title}`,
     `LOCATION:${escapeIcs(invite.ticket.location || '')}`,
     `DESCRIPTION:${escapeIcs(buildDescription(invite, choices))}`,
+    // За дві години, а для події на весь день — о 22:00 напередодні
+    'BEGIN:VALARM',
+    'ACTION:DISPLAY',
+    `DESCRIPTION:${title}`,
+    'TRIGGER:-PT2H',
+    'END:VALARM',
     'END:VEVENT',
     'END:VCALENDAR',
-  ];
-  const blob = new Blob([lines.join('\r\n')], { type: 'text/calendar;charset=utf-8' });
+    '',
+  ].join('\r\n');
+}
+
+export function downloadIcsFile(invite: InviteConfig, choices: StageChoice[]): void {
+  const blob = new Blob([buildIcs(invite, choices)], { type: 'text/calendar;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

@@ -1,7 +1,6 @@
 export type MediaType = 'image' | 'voice' | 'circle';
 export type AudioTheme = 'vinyl' | 'cd' | 'cassette';
-export type InviteTheme = 'rose' | 'peach' | 'lavender' | 'cream';
-export type ImagePreset = 'cats' | 'couple-hearts' | 'cinema' | 'coffee';
+export type InviteTheme = 'rose' | 'peach' | 'vanilla' | 'mint' | 'winter' | 'lavender' | 'cream' | 'night';
 
 export interface StageOption {
   id: string;
@@ -13,14 +12,18 @@ export interface InviteStage {
   id: string;
   title: string;
   options: StageOption[];
+  /** Можна обрати кілька варіантів */
+  multiple?: boolean;
+  /** Можна вписати свій варіант */
+  own?: boolean;
 }
 
 export interface InviteMedia {
   type: MediaType;
-  /** URL або Data URL завантаженого файлу (фото / голосове / відео-кружок) */
+  /** URL завантаженого файлу (фото / голосове / відео-кружок) */
   url?: string;
-  /** Вбудована ілюстрація, якщо власне фото ще не завантажене */
-  preset?: ImagePreset;
+  /** id наліпки з lib/library.ts або смайлик, якщо власного фото немає */
+  preset?: string;
   /** Обраний скін програвача для голосового */
   audioTheme: AudioTheme;
   /** Підпис на етикетці платівки / CD / касети */
@@ -33,6 +36,10 @@ export interface TicketInfo {
   header: string;
   title: string;
   date: string; // YYYY-MM-DD
+  /** Ще дати на вибір */
+  extraDates?: string[];
+  /** Можна запропонувати інший день або час */
+  otherDay?: boolean;
   time: string; // HH:MM
   location: string;
   locationEmoji: string;
@@ -46,7 +53,7 @@ export interface InviteConfig {
   recipientName: string;
   senderName: string;
   senderUsername?: string;
-  /** Екран 1: темний інтро з великим серцем */
+  /** Екран 1: котики тримають серце, а під ним підказка */
   introHint: string;
   /** Екран 2: персональна картка з медіа */
   cardPrompt: string;
@@ -93,7 +100,7 @@ export interface InviteResponse {
 }
 
 export interface ServerConfig {
-  mode: 'worker' | 'local' | 'static';
+  mode: 'worker' | 'static';
   persistent: boolean;
   botUsername: string;
   miniAppShortName: string;

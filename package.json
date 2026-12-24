@@ -6,12 +6,17 @@
   "description": "Інтерактивний конструктор запрошень на побачення як Telegram Mini App (працює в Telegram Web і на мобільних)",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && tsc -p tsconfig.worker.json --noEmit && vite build",
+    "build": "npm run typecheck && vite build",
     "build:pages": "vite build --base=./",
     "preview": "vite preview",
     "bot": "node bot/index.mjs",
     "deploy": "npm run build && wrangler deploy",
+    "test": "node --test",
+    "check:site": "npm run build:pages && node scripts/check-site.mjs",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.worker.json --noEmit"
+  },
+  "engines": {
+    "node": ">=24"
   },
   "dependencies": {
     "lucide-react": "^0.511.0",
