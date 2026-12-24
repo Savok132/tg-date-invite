@@ -95,21 +95,29 @@ export function readAnswer(json: string | null): SavedAnswer | null {
   }
 }
 
-/** Повідомлення, яке людина надсилає з квитка */
-export function replyText(invite: InviteConfig, choices: Choices, dodgeCount: number, note: string): string {
+/** Повідомлення, яке людина надсилає сама: усе, що вона обрала й вписала, разом із питаннями */
+export function replyText(invite: InviteConfig, answer: SavedAnswer): string {
+  const { step, choices, dodgeCount, note } = answer;
   const { title, day, time, location, locationEmoji } = chosenTicket(invite.ticket, choices);
-  const plan = pickedIn(invite.stages, choices);
+  const what = `«${title || 'Побачення'}»`;
+  const otherDay = answer.otherDay.trim();
   return [
-    `Я кажу ТАК на «${title || 'Побачення'}» (${[day, time].filter(Boolean).join(', ')})! 💖`,
+    ...(step === 'other'
+      ? [`Хочу на ${what}, але краще в інший день або час: ${otherDay} 💌`]
+      : [
+          `Я кажу ТАК на ${what} (${[day, time].filter(Boolean).join(', ')})! 💖`,
+          // Людина вписала інший день, а тоді повернулась і погодилась
+          otherDay && `Інший день або час: ${otherDay}`,
+        ]),
     location.trim() && `Місце: ${locationEmoji || '📍'} ${location.trim()}`,
-    plan.length > 0 && `Мій вибір: ${plan.map(choiceText).join(', ')}`,
+    ...invite.stages.map((stage) => {
+      const picked = pickedIn([stage], choices).map(choiceText).join(', ');
+      // «Їжа: Піца», але «Куди підемо? Кіно»
+      return picked && `${stage.title.trim().replace(/[^?!:.…]$/, '$&:')} ${picked}`;
+    }),
     dodgeCount > 0 && `Кнопка «${invite.questionNoLabel || 'Подумаю'}» тікала ${dodgeCount}×`,
     note.trim() && `Коментар: ${note.trim()}`,
   ]
     .filter(Boolean)
     .join('\n');
 }
-
-/** «Хочу, але краще…» */
-export const otherDayText = ({ ticket }: InviteConfig, text: string): string =>
-  `Хочу на «${ticket.title || 'Побачення'}», але краще в інший день або час: ${text.trim()} 💌`;

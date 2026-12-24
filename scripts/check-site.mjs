@@ -104,7 +104,7 @@ await step('телефон: від серця до відповіді без use
   assert.equal(share.origin + share.pathname, 'https://t.me/share/url');
   assert.equal(share.searchParams.get('url'), pages.base);
   assert.equal(share.searchParams.get('text'),
-    'Я кажу ТАК на «Прогулянку» (вівторок, 5 січня, 16:00)! 💖\nМісце: 🌳 Парк\nМій вибір: 🍕 Піца, 🎬 Кіно\nКнопка «Подумаю» тікала 2×\nКоментар: Чекаю & радію 100%');
+    'Я кажу ТАК на «Прогулянку» (вівторок, 5 січня, 16:00)! 💖\nМісце: 🌳 Парк\nЇжа: 🍕 Піца\nПотім: 🎬 Кіно\nКнопка «Подумаю» тікала 2×\nКоментар: Чекаю & радію 100%');
   assert.doesNotMatch(url, /tgWebAppData|secret|\+/);
   // Файл календаря Mini App не завантажить, тож відкриває квиток з усіма відповідями у звичайному браузері
   await p.evaluate('window.Telegram.WebApp.openLink = (u) => window.__tg.push(u)');
@@ -209,7 +209,7 @@ await step('кілька відповідей, свій варіант і виб
   await p.shot(path.join(shots, '16-rich-ticket.png'));
   await p.tap('Відповісти в Telegram');
   assert.equal(await lastReply(p),
-    'Я кажу ТАК на «Прогулянку» (пʼятниця, 9 січня, 16:00)! 💖\nМісце: 🌳 Парк\nМій вибір: 🍕 Піца, 🥟 Вареники, ⛸️ Ковзанка');
+    'Я кажу ТАК на «Прогулянку» (пʼятниця, 9 січня, 16:00)! 💖\nМісце: 🌳 Парк\nЇжа: 🍕 Піца, 🥟 Вареники\nПотім: ⛸️ Ковзанка');
   await p.tap('Додати в календар'); await p.tap('Google Calendar');
   assert.match(await p.waitFor('window.__opened[1]'), /dates=20990109T160000%2F20990109T180000/);
 
@@ -247,7 +247,7 @@ await step('закрили й відкрили: відповідь на місц
   await p.waitText('Принтер квитків');
   await p.tap('Відповісти в Telegram');
   assert.equal(await lastReply(p),
-    'Я кажу ТАК на «Прогулянку» (середа, 7 січня, 16:00)! 💖\nМісце: 🌳 Парк\nМій вибір: 🍕 Піца, 🥟 Вареники, ☕ Кава\nКоментар: Чекаю');
+    'Я кажу ТАК на «Прогулянку» (середа, 7 січня, 16:00)! 💖\nМісце: 🌳 Парк\nЇжа: 🍕 Піца, 🥟 Вареники\nПотім: ☕ Кава\nКоментар: Чекаю');
   // Після «Apple» відповідь є ще й в адресі, і стара вона нову не затирає
   await p.tap('Додати в календар'); await p.tap('Apple / .ics'); await p.waitText('Файл не зʼявився?');
   await p.fill('.ticket-actions input', 'Чекаю дуже');
@@ -288,10 +288,20 @@ await step('«Інший день або час» замість мовчазн�
   await p.fill('.guest-field input', 'у неділю після 15:00');
   await p.shot(path.join(shots, '18-other.png'));
   await p.tap('Відповісти в Telegram');
-  assert.equal(await lastReply(p), 'Хочу на «Прогулянку», але краще в інший день або час: у неділю після 15:00 💌');
+  assert.equal(await lastReply(p),
+    'Хочу на «Прогулянку», але краще в інший день або час: у неділю після 15:00 💌\nМісце: 🌳 Парк\nКнопка «Подумаю» тікала 3×');
   await p.evaluate('document.querySelector(".guest-field input").focus()');
   await p.s('Input.dispatchKeyEvent', { type: 'keyDown', text: '\r', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
   await p.waitFor('window.__opened.length === 2 && window.__opened[0] === window.__opened[1]', 'Enter працює, як посилання');
+  // Повернулись і погодились: вписаний день усе одно доходить
+  await p.tap('Назад'); await p.tap('Звісно'); await p.tap('середа, 7 січня');
+  await p.waitText('Можна обрати кілька'); await p.tap('Піца'); await p.tap('Далі');
+  await p.waitText('Етап 3 з 3'); await p.tap('Кава');
+  await p.waitText('Принтер квитків');
+  await p.tap('Відповісти в Telegram');
+  await p.waitFor('window.__opened.length === 3', 'відповідь із квитка');
+  assert.equal(await lastReply(p),
+    'Я кажу ТАК на «Прогулянку» (середа, 7 січня, 16:00)! 💖\nІнший день або час: у неділю після 15:00\nМісце: 🌳 Парк\nЇжа: 🍕 Піца\nПотім: ☕ Кава\nКнопка «Подумаю» тікала 3×');
   assert.deepEqual(p.logs, []);
   await p.close();
 

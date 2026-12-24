@@ -269,7 +269,7 @@ export default {
             `Від: <b>${who}</b>`,
             `Подія: ${escapeHtml(record.invite.ticket?.title || record.invite.title || 'Побачення')}`,
             entry.accepted ? when && `Коли: ${escapeHtml(when)}` : '🕒 <b>Хоче, але краще в інший день або час</b>',
-            entry.accepted && location && `Місце: ${escapeHtml(location)}`,
+            location && `Місце: ${escapeHtml(location)}`,
             entry.dodgeCount > 0
               ? `Спроб натиснути «${escapeHtml(record.invite.questionNoLabel || 'Подумаю')}»: <b>${entry.dodgeCount}</b> 😉`
               : '',
