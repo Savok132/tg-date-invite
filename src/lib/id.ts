@@ -17,7 +17,7 @@ export function formatDuration(seconds: number): string {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
-/** 2026-12-26 → «субота, 26 грудня» */
+/** 2027-01-16 → «субота, 16 січня» */
 export function formatTicketDate(isoDate: string): string {
   if (!isoDate) return 'Скоро';
   const date = new Date(`${isoDate}T00:00`);

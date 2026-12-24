@@ -4,6 +4,7 @@ import { eventDates } from '../src/lib/calendar.ts';
 import { decodeInvitePayloadAsync, encodeInviteCompactAsync } from '../src/lib/codec.ts';
 import { createDefaultInvite, futureDateIso } from '../src/lib/defaults.ts';
 import { formatTicketDate } from '../src/lib/id.ts';
+import { MAX_OPTIONS, TEMPLATES } from '../src/lib/library.ts';
 import { buildTelegramShareUrl } from '../src/lib/telegram.ts';
 
 process.env.TELEGRAM_BOT_TOKEN = 'test';
@@ -51,7 +52,7 @@ test('майстер збирає запрошення, яке сайт чита
   await say('🏳️‍🌈 Парад; 1 година прогулянки');
   await press(`dt:${futureDateIso(2)}`);
   await say('9.05');
-  await say('☕ Кавʼярня на розі');
+  await say('Кавʼярня на розі');
   await press('th:lavender');
   await press('dg:0');
 
@@ -65,8 +66,8 @@ test('майстер збирає запрошення, яке сайт чита
   assert.deepEqual(
     invite.stages.map((s) => s.options.map((o) => [o.emoji, o.label])),
     [
-      [['🍕', 'Піца'], ['✨', 'Суші']],
-      [['🏳️‍🌈', 'Парад'], ['✨', '1 година прогулянки']],
+      [['🍕', 'Піца'], ['🍣', 'Суші']],
+      [['🏳️‍🌈', 'Парад'], ['🚶', '1 година прогулянки']],
     ],
   );
   assert.equal(invite.ticket.date, futureDateIso(2));
@@ -78,11 +79,41 @@ test('майстер збирає запрошення, яке сайт чита
   assert.equal(session(), undefined);
 });
 
-test('шаблон рахує дату від сьогодні', async () => {
-  await press('tpl:coffee');
-  const { ticket } = await lastInvite();
-  assert.equal(ticket.date, futureDateIso(1));
-  assert.equal(ticket.title, 'Побачення за кавою');
+test('усі шаблони є в меню й рахують дату від сьогодні', async () => {
+  await say('/start');
+  const menu = calls.at(-2).reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
+  for (const { id, days, title } of TEMPLATES) {
+    assert.ok(menu.includes(`tpl:${id}`), id);
+    await press(`tpl:${id}`);
+    const { senderName, ticket } = await lastInvite();
+    assert.deepEqual([senderName, ticket.date, ticket.title], ['Іван', futureDateIso(days), title]);
+  }
+});
+
+test('кнопка зі старого повідомлення лише повторює крок', async () => {
+  await press('wiz:start');
+  const before = structuredClone({ ...session().draft, st: [['Їжа', [['🍕', 'Піца']]]] });
+  session().draft = structuredClone(before);
+  for (const [step, data] of [
+    ['question', 'q:99'],
+    ['media', 'med:hearts'],
+    ['stage1', 's1:classic'],
+    ['stage2', 's2:route'],
+    ['theme', 'th:x'],
+  ]) {
+    session().step = step;
+    await press(data);
+    assert.equal(session().step, step, data);
+  }
+  assert.deepEqual(session().draft, before);
+});
+
+test('незнайоме слово отримує запасний смайлик', async () => {
+  assert.deepEqual(parseCustomOptions('Абвгд'), [['✨', 'Абвгд']]);
+  await press('wiz:start');
+  session().step = 'location';
+  await say('Абвгд');
+  assert.deepEqual([session().draft.le, session().draft.lo], ['📍', 'Абвгд']);
 });
 
 test('у посиланнях «поділитися» пробіли не стають плюсами', async () => {
@@ -102,9 +133,9 @@ test('невдала відповідь повторює крок, а не гу�
   assert.equal(session().draft.mu, 'https://example.com/a.jpg');
 
   // Кнопки етапу 2 натиснули двічі: другий вибір замінює перший
-  await press('s1:classic');
-  await press('s2:walk');
-  await press('s2:route');
+  await press('s1:food');
+  await press('s2:fun');
+  await press('s2:place');
   assert.equal(session().draft.st.length, 2);
   assert.equal(session().draft.st[1][0], 'Куди підемо?');
 
@@ -155,7 +186,9 @@ test('розбір дати, часу й емодзі', () => {
   for (const bad of ['24:00', '18:60', '7', '118:30']) assert.equal(parseTime(bad), null, bad);
   assert.deepEqual(splitEmoji('❤️Серце', '✨'), ['❤️', 'Серце']);
   assert.deepEqual(splitEmoji('2 піци', '✨'), ['✨', '2 піци']);
-  assert.equal(parseCustomOptions('1,2,3,4,5,6').length, 5);
+  assert.deepEqual(splitEmoji('Піца 🍕', '✨'), ['🍕', 'Піца']);
+  assert.deepEqual(parseCustomOptions('Піца, 🍰 Торт, Суші 🍙')[2], ['🍙', 'Суші']);
+  assert.equal(parseCustomOptions('1,2,3,4,5,6,7,8,9').length, MAX_OPTIONS);
 });
 
 test('дата без року — найближча, а на квитку — з днем тижня', (t) => {
@@ -163,7 +196,7 @@ test('дата без року — найближча, а на квитку — 
   assert.equal(parseDate('23.12'), '2026-12-23');
   assert.equal(parseDate('5.1'), '2027-01-05');
   assert.equal(parseDate('31.02'), null);
-  assert.equal(formatTicketDate('2026-12-26'), 'субота, 26 грудня');
+  assert.equal(formatTicketDate('2027-01-16'), 'субота, 16 січня');
 });
 
 test('сайт зберігає свої підписи й порожні поля, а старі посилання відкриваються', async () => {

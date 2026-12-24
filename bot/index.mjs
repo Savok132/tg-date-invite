@@ -2,8 +2,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import zlib from 'node:zlib';
-import { futureDateIso } from '../src/lib/defaults.ts';
+import { toCompact } from '../src/lib/codec.ts';
+import { createDefaultInvite, futureDateIso } from '../src/lib/defaults.ts';
+import { suggestEmoji } from '../src/lib/emoji.ts';
 import { formatTicketDate } from '../src/lib/id.ts';
+import {
+  applyTemplate,
+  MAX_OPTIONS,
+  QUESTIONS,
+  STAGE_SETS,
+  START_OPTIONS,
+  STICKERS,
+  TEMPLATES,
+  THEMES,
+} from '../src/lib/library.ts';
 
 const STATE_PATH = path.join(import.meta.dirname, '.state.json');
 
@@ -19,106 +31,25 @@ const NEW_INVITE_LABEL = '✨ Нове запрошення в боті';
 
 // ---------- Дані запрошення (той самий компактний формат, що в src/lib/codec.ts) ----------
 
-const QUESTIONS = [
-  'Ти підеш зі мною на побачення?',
-  'Підемо на романтичну вечерю?',
-  'Вирвемося на каву й прогулянку?',
+// Питання, набори, шаблони, теми й наліпки — спільні із сайтом, у src/lib/library.ts
+
+const PLAYERS = [
+  { id: 'vinyl', label: 'Вініл', emoji: '🎙️' },
+  { id: 'cd', label: 'CD-диск', emoji: '💿' },
+  { id: 'cassette', label: 'Касета', emoji: '📼' },
 ];
 
-const STAGE1_PRESETS = {
-  classic: ['Що будемо їсти?', [['🍕', 'Піца'], ['🍔', 'Бургери'], ['🍝', 'Паста'], ['🍣', 'Суші']]],
-  dinner: ['Що будемо їсти?', [['🍝', 'Паста'], ['🍕', 'Піца'], ['🍷', 'Вино й закуски']]],
-  coffee: ['Що візьмемо із собою?', [['☕', 'Лате'], ['🍵', 'Матча'], ['🍫', 'Какао']]],
-  cinema: ['Які снеки взяти?', [['🍿', 'Попкорн'], ['🍕', 'Піца'], ['🍓', 'Солодощі']]],
-};
-
-const STAGE2_PRESETS = {
-  walk: ['Що зробимо після?', [['🌙', 'Прогулянка'], ['🎬', 'Кіно'], ['☕', 'Десерт і кава']]],
-  cinema: ['Що будемо дивитись?', [['💘', 'Ромком'], ['🍿', 'Трилер'], ['🌙', 'Аніме']]],
-  route: ['Куди підемо?', [['🌳', 'У парк'], ['🌅', 'На набережну'], ['🎨', 'На виставку']]],
-};
-
-const THEME_LABELS = {
-  rose: '🌸 Рожевий',
-  peach: '🍑 Персиковий',
-  lavender: '💜 Лавандовий',
-  cream: '🤍 Кремовий',
-};
-
-const MEDIA_OPTIONS = {
-  vinyl: { label: '🎙️ Вініл', mt: 'voice', at: 'vinyl' },
-  cd: { label: '💿 CD-диск', mt: 'voice', at: 'cd' },
-  cassette: { label: '📼 Касета', mt: 'voice', at: 'cassette' },
-  cats: { label: '🐱 Котики', mt: 'image', mp: 'cats' },
-  hearts: { label: '💌 Листівка', mt: 'image', mp: 'couple-hearts' },
-  cinema: { label: '🎬 Кіно', mt: 'image', mp: 'cinema' },
-  coffee: { label: '☕ Кава', mt: 'image', mp: 'coffee' },
-};
-
-// `days` — через скільки днів побачення: дату рахуємо в момент натискання, а не під час запуску бота.
-// `ti` стоїть і після «твій квиток на», і окремо в календарі, тож має годитися для обох місць
-const QUICK_TEMPLATES = {
-  dinner: {
-    days: 2,
-    ti: 'Романтичний вечір',
-    q: 'Підеш зі мною на романтичну вечерю?',
-    th: 'rose',
-    mt: 'voice',
-    at: 'vinyl',
-    st: [STAGE1_PRESETS.dinner, STAGE2_PRESETS.walk],
-    tm: '19:30',
-    lo: 'Затишний ресторанчик',
-    le: '🕯️',
-    no: 'Столик уже чекає на нас!',
-  },
-  coffee: {
-    days: 1,
-    ti: 'Побачення за кавою',
-    q: 'Вирвемося на каву й прогулянку вдвох?',
-    th: 'peach',
-    mt: 'image',
-    mp: 'coffee',
-    st: [STAGE1_PRESETS.coffee, STAGE2_PRESETS.route],
-    tm: '16:00',
-    lo: 'Улюблена кавʼярня',
-    le: '☕',
-    no: 'Теплі розмови гарантовані!',
-  },
-  cinema: {
-    days: 3,
-    ti: 'Кіновечір',
-    q: 'Влаштуємо затишний кіновечір удвох?',
-    th: 'lavender',
-    mt: 'image',
-    mp: 'cinema',
-    st: [STAGE2_PRESETS.cinema, STAGE1_PRESETS.cinema],
-    tm: '20:00',
-    lo: 'Найкращі місця в залі',
-    le: '🎬',
-    no: 'Попкорн і плед — з мене!',
-  },
-};
-
-function newDraft(user) {
-  return {
-    u: user?.username || '',
-    s: user?.first_name || '',
-    q: QUESTIONS[0],
-    ti: 'Побачення',
-    th: 'rose',
-    dg: 1,
-    mt: 'voice',
-    at: 'vinyl',
-    al: 'Для тебе',
-    mp: 'cats',
-    st: [],
-    dt: futureDateIso(2),
-    tm: '18:30',
-    lo: 'Парк у центрі',
-    le: '🌳',
-    no: 'Візьми гарний настрій — решту я беру на себе!',
-  };
+/** Чернетка з тими самими значеннями, що й на сайті. Дату шаблону рахуємо в момент натискання */
+function newDraft(user, template) {
+  const invite = { ...createDefaultInvite(), senderName: user?.first_name ?? '', senderUsername: user?.username };
+  return toCompact(template ? applyTemplate(invite, template) : { ...invite, stages: [] });
 }
+
+/** Етап із готового набору: перші варіанти, як на сайті, смайлики зі словника */
+const stageFrom = ({ title, options }) => [
+  title,
+  options.slice(0, START_OPTIONS).map((label) => [suggestEmoji(label), label]),
+];
 
 export function encodeCompact(compact) {
   const raw = Buffer.from(JSON.stringify(compact));
@@ -170,23 +101,26 @@ export function parseTime(raw) {
   return m && `${m[1].padStart(2, '0')}:${m[2]}`;
 }
 
-/** «🍕 Піца» → ['🍕', 'Піца']; без емодзі на початку беремо запасний */
+/** «🍕 Піца» або «Піца 🍕» → ['🍕', 'Піца']; без смайлика беремо запасний */
 export function splitEmoji(raw, fallback) {
   const text = raw.trim();
-  const m = text.match(/^(\p{RGI_Emoji}|\p{Extended_Pictographic}\uFE0F?)\s*(.+)$/sv);
-  return m ? [m[1], m[2]] : [fallback, text];
+  const first = text.match(/^(\p{RGI_Emoji}|\p{Extended_Pictographic}\uFE0F?)\s*(.+)$/sv);
+  if (first) return [first[1], first[2]];
+  const last = text.match(/^(.+?)\s*(\p{RGI_Emoji}|\p{Extended_Pictographic}\uFE0F?)$/sv);
+  return last ? [last[2], last[1]] : [fallback, text];
 }
 
+/** Смайлик, набраний людиною, важливіший; без нього — зі словника */
 export function parseCustomOptions(raw) {
   return raw
     .split(/[,;\n]+/)
     .map((s) => s.trim())
     .filter(Boolean)
-    .slice(0, 5)
-    .map((item) => splitEmoji(cut(item, 40), '✨'));
+    .slice(0, MAX_OPTIONS)
+    .map((item) => splitEmoji(cut(item, 40), suggestEmoji(item)));
 }
 
-/** 2026-12-26 → 26.12 */
+/** 2027-01-16 → 16.01 */
 const dayMonth = (iso) => iso.slice(5).split('-').reverse().join('.');
 
 // ---------- Telegram ----------
@@ -194,6 +128,14 @@ const dayMonth = (iso) => iso.slice(5).split('-').reverse().join('.');
 const log = (...args) => console.log(new Date().toLocaleTimeString(), ...args);
 
 const btn = (text, callback_data) => ({ text, callback_data });
+
+/** Кнопки з бібліотеки по дві в рядку: по три довгі підписи на телефоні обрізаються */
+function pairs(key, items) {
+  const buttons = items.map(({ id, label, emoji = suggestEmoji(label) }) => btn(`${emoji} ${label}`, `${key}:${id}`));
+  return buttons.flatMap((_, i) => (i % 2 ? [] : [buttons.slice(i, i + 2)]));
+}
+
+const known = (items, id) => items.some((item) => item.id === id);
 
 const escapeHtml = (raw) =>
   String(raw ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -237,7 +179,7 @@ async function sendMainMenu(chatId, user) {
       reply_markup: {
         inline_keyboard: [
           [btn('✨ Створити запрошення в боті', 'wiz:start')],
-          [btn('🍝 Вечеря', 'tpl:dinner'), btn('☕ Кава', 'tpl:coffee'), btn('🎬 Кіно', 'tpl:cinema')],
+          ...pairs('tpl', TEMPLATES),
           [{ text: '🎨 Відкрити вебконструктор', web_app: { url: APP_URL } }],
         ],
       },
@@ -272,24 +214,15 @@ const PROMPTS = {
   ],
   media: () => [
     '<b>Крок 4/10 · Екран запрошення</b>\nОбери анімацію чи картинку або надішли пряме посилання на фото (<code>https://…</code>).',
-    [['vinyl', 'cd', 'cassette'], ['cats', 'hearts'], ['cinema', 'coffee']].map((row) =>
-      row.map((key) => btn(MEDIA_OPTIONS[key].label, `med:${key}`)),
-    ),
+    [PLAYERS.map(({ id, label, emoji }) => btn(`${emoji} ${label}`, `med:${id}`)), ...pairs('med', STICKERS)],
   ],
   stage1: () => [
-    '<b>Крок 5/10 · Етап 1 (Їжа / вибір)</b>\nОбери готовий набір або напиши свої варіанти через кому (до 5 штук), наприклад:\n<code>🍕 Піца, 🍣 Суші, 🍝 Паста</code>',
-    [
-      [btn('🍕 Піца / Бургери / Паста / Суші', 's1:classic')],
-      [btn('🍝 Вечеря', 's1:dinner'), btn('☕ Кава', 's1:coffee'), btn('🍿 Снеки', 's1:cinema')],
-    ],
+    `<b>Крок 5/10 · Етап 1</b>\nОбери готовий набір або напиши свої варіанти через кому (до ${MAX_OPTIONS}), наприклад:\n<code>Піца, Суші, Паста</code>\nСмайлики підберуться самі.`,
+    pairs('s1', STAGE_SETS),
   ],
   stage2: () => [
-    '<b>Крок 6/10 · Етап 2 (Продовження)</b>\nОбери набір, напиши свої варіанти через кому або пропусти.',
-    [
-      [btn('🌙 Прогулянка / Кіно / Десерт', 's2:walk')],
-      [btn('💘 Жанр кіно', 's2:cinema'), btn('🌳 Маршрут', 's2:route')],
-      [btn('Без другого етапу ⏭️', 's2:none')],
-    ],
+    '<b>Крок 6/10 · Етап 2</b>\nОбери набір, напиши свої варіанти через кому або пропусти.',
+    [...pairs('s2', STAGE_SETS), [btn('Без другого етапу ⏭️', 's2:none')]],
   ],
   date: () => [
     `<b>Крок 7/10 · Дата побачення</b>\nНатисни кнопку або напиши дату (наприклад: <code>${dayMonth(futureDateIso(4))}</code>).`,
@@ -311,14 +244,12 @@ const PROMPTS = {
     ),
   ],
   location: () => [
-    '<b>Крок 9/10 · Місце зустрічі</b>\nНапиши, де зустрічаєтесь (наприклад: <i>☕ Кавʼярня на розі</i> або <i>Італійський ресторан</i>).',
+    '<b>Крок 9/10 · Місце зустрічі</b>\nНапиши, де зустрічаєтесь (наприклад: <i>Кавʼярня на розі</i> або <i>Італійський ресторан</i>). Смайлик підбереться сам.',
     [[btn('🌳 Парк у центрі', 'loc:park')]],
   ],
   theme: () => [
     '<b>Крок 10/10 · Оформлення</b>\nОбери колір:',
-    [['rose', 'peach'], ['lavender', 'cream']].map((row) =>
-      row.map((key) => btn(THEME_LABELS[key], `th:${key}`)),
-    ),
+    pairs('th', THEMES),
   ],
   dodge: () => [
     '<b>І останнє</b>\nЗробити так, щоб кнопка <b>«Подумаю» тікала</b> від курсора й пальця? 😉',
@@ -342,6 +273,7 @@ async function sendFinishedInvite(chatId, compact) {
   const shareText = encodeURIComponent('Маю для тебе особливе запрошення 💌');
   const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(webUrl)}&text=${shareText}`;
   const when = [compact.dt && formatTicketDate(compact.dt), compact.tm].filter(Boolean).join(', ');
+  const color = THEMES.find(({ id }) => id === compact.th);
 
   const sent = await say(
     chatId,
@@ -352,7 +284,7 @@ async function sendFinishedInvite(chatId, compact) {
       `Питання: <i>${escapeHtml(compact.q)}</i>`,
       when ? `📅 Коли: <b>${escapeHtml(when)}</b>` : null,
       compact.lo ? `📍 Місце: ${escapeHtml(compact.le)} <b>${escapeHtml(compact.lo)}</b>` : null,
-      `🎨 Колір: ${escapeHtml(THEME_LABELS[compact.th] ?? compact.th)}`,
+      color ? `🎨 Колір: ${color.emoji} ${color.label}` : null,
       `🏃 Кнопка «${escapeHtml(compact.nl || 'Подумаю')}»: ${compact.dg ? 'тікає 😉' : 'звичайна'}`,
       '',
       `<a href="${webUrl}">Відкрити запрошення 💌</a>`,
@@ -391,37 +323,42 @@ export async function handleCallback(state, cq) {
 
   const [, key, value] = (cq.data || '').match(/^(\w+):(.+)$/) ?? [];
 
-  if (key === 'tpl' && QUICK_TEMPLATES[value]) {
-    const { days, ...template } = QUICK_TEMPLATES[value];
-    return finishWizard(state, chat.id, { ...newDraft(cq.from), ...template, dt: futureDateIso(days) });
-  }
+  const template = key === 'tpl' && TEMPLATES.find(({ id }) => id === value);
+  if (template) return finishWizard(state, chat.id, newDraft(cq.from, template));
 
   const session = state.sessions[chat.id];
   if (key === 'wiz' || !session) return startWizard(state, chat.id, cq.from);
   const { draft } = session;
+  const set = STAGE_SETS.find(({ id }) => id === value);
 
+  // Кнопка зі старого повідомлення може вести туди, чого вже немає: тоді крок лише повториться
   switch (key) {
     case 'skip':
       if (value === 'recipient') draft.r = '';
       if (value === 'sender_empty') draft.s = '';
       session.step = value === 'recipient' ? 'sender' : 'question';
       break;
-    case 'q':
-      draft.q = QUESTIONS[value];
+    case 'q': {
+      const question = QUESTIONS[Number(value)];
+      if (!question) break;
+      draft.q = question;
       session.step = 'media';
       break;
-    case 'med': {
-      const { mt, at = draft.at, mp = draft.mp } = MEDIA_OPTIONS[value];
-      Object.assign(draft, { mt, at, mp, mu: undefined });
+    }
+    case 'med':
+      if (known(PLAYERS, value)) Object.assign(draft, { mt: 'voice', at: value, mu: undefined });
+      else if (known(STICKERS, value)) Object.assign(draft, { mt: 'image', mp: value, mu: undefined });
+      else break;
       session.step = 'stage1';
       break;
-    }
     case 's1':
-      draft.st = [STAGE1_PRESETS[value]];
+      if (!set) break;
+      draft.st = [stageFrom(set)];
       session.step = 'stage2';
       break;
     case 's2':
-      draft.st = [...draft.st.slice(0, 1), ...(value === 'none' ? [] : [STAGE2_PRESETS[value]])];
+      if (!set && value !== 'none') break;
+      draft.st = [...draft.st.slice(0, 1), ...(set ? [stageFrom(set)] : [])];
       session.step = 'date';
       break;
     case 'dt': {
@@ -441,6 +378,7 @@ export async function handleCallback(state, cq) {
       session.step = 'theme';
       break;
     case 'th':
+      if (!known(THEMES, value)) break;
       draft.th = value;
       session.step = 'dodge';
       break;
@@ -499,7 +437,7 @@ function applyText(session, text) {
       return null;
     }
     case 'location':
-      [draft.le, draft.lo] = splitEmoji(cut(text, 80), '📍');
+      [draft.le, draft.lo] = splitEmoji(cut(text, 80), suggestEmoji(text, '📍'));
       session.step = 'theme';
       return null;
     default:

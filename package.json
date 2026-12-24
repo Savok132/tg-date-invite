@@ -12,6 +12,7 @@
     "bot": "node bot/index.mjs",
     "deploy": "npm run build && wrangler deploy",
     "test": "node --test",
+    "check:site": "npm run build:pages && node scripts/check-site.mjs",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.worker.json --noEmit"
   },
   "engines": {

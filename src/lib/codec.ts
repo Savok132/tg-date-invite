@@ -15,8 +15,8 @@ export interface CompactInvite {
   q?: string; // questionText
   yl?: string; // questionYesLabel, якщо змінений
   nl?: string; // questionNoLabel, якщо змінений
-  cp?: string; // cardPrompt
-  ih?: string; // introHint
+  cp?: string; // cardPrompt, якщо змінений
+  ih?: string; // introHint, якщо змінений
   th?: InviteTheme;
   dg?: 0 | 1; // dodgingNo
   mt?: MediaType;
@@ -66,8 +66,8 @@ export function toCompact(invite: InviteConfig): CompactInvite {
     q: invite.questionText,
     yl: changed(invite.questionYesLabel, base.questionYesLabel),
     nl: changed(invite.questionNoLabel, base.questionNoLabel),
-    cp: invite.cardPrompt,
-    ih: invite.introHint,
+    cp: changed(invite.cardPrompt, base.cardPrompt),
+    ih: changed(invite.introHint, base.introHint),
     th: invite.theme,
     dg: invite.dodgingNo ? 1 : 0,
     mt: media.type,
