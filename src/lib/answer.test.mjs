@@ -4,7 +4,6 @@ import {
   chosenTicket,
   DATE_STAGE,
   guestStages,
-  otherDayText,
   pickedIn,
   pickOption,
   readAnswer,
@@ -16,19 +15,47 @@ import { futureDateIso } from './defaults.ts';
 
 const food = [['🍕', 'Піца'], ['🍣', 'Суші']];
 const invite = (extra = {}, allowed = 0) =>
-  fromCompact({ ti: 'Прогулянку', dt: '2099-01-05', tm: '16:00', st: [['Їжа', food, allowed]], ...extra });
+  fromCompact({ ti: 'Прогулянку', dt: '2099-01-05', tm: '16:00', lo: 'Парк', le: '🌳', st: [['Їжа', food, allowed]], ...extra });
 const labels = (picked) => picked.map(({ emoji, label }) => `${emoji} ${label}`);
+const reply = (to, choices, extra = {}) =>
+  replyText(to, { step: 'ticket', choices, dodgeCount: 0, note: '', otherDay: '', status: 'idle', ...extra });
 
-test('старе запрошення: ті самі етапи й той самий текст відповіді', () => {
+test('старе запрошення: ті самі етапи, а у відповіді — коли, де й що обрано', () => {
   const old = invite();
   assert.equal(guestStages(old), old.stages);
   const [stage] = old.stages;
   const choices = { [stage.id]: pickOption(stage, [], stage.options[0]) };
   assert.equal(
-    replyText(old, choices, 2, ' Чекаю '),
-    'Я кажу ТАК на «Прогулянку» (понеділок, 5 січня, 16:00)! 💖\nМій вибір: 🍕 Піца\nКнопка «Подумаю» тікала 2×\nКоментар: Чекаю',
+    reply(old, choices, { dodgeCount: 2, note: ' Чекаю ' }),
+    'Я кажу ТАК на «Прогулянку» (понеділок, 5 січня, 16:00)! 💖\nМісце: 🌳 Парк\nЇжа: 🍕 Піца\nКнопка «Подумаю» тікала 2×\nКоментар: Чекаю',
   );
-  assert.equal(replyText(invite({ dt: '', tm: '', st: [] }), {}, 0, ''), 'Я кажу ТАК на «Прогулянку» (Скоро)! 💖');
+  assert.equal(reply(invite({ dt: '', tm: '', lo: ' ', st: [] }), {}), 'Я кажу ТАК на «Прогулянку» (Скоро)! 💖');
+});
+
+test('у відповіді є все, що людина обрала й вписала, разом із питаннями', () => {
+  const full = invite({ st: [['Їжа', food, 3], ['Куди підемо? ', [['🎬', 'Кіно']], 2], ['Десерт', food]] });
+  const [eat, go] = full.stages;
+  const choices = {
+    [eat.id]: writeOwn(eat, pickOption(eat, [], eat.options[0]), ' вареники '),
+    [go.id]: writeOwn(go, [], '🎡 на колесо'),
+  };
+  const said = { dodgeCount: 3, note: 'Візьму плед', otherDay: ' у неділю ' };
+  const rest = [
+    'Місце: 🌳 Парк',
+    'Їжа: 🍕 Піца, 🥟 вареники',
+    'Куди підемо? 🎡 на колесо',
+    'Кнопка «Подумаю» тікала 3×',
+    'Коментар: Візьму плед',
+  ];
+  assert.deepEqual(reply(full, choices, said).split('\n'), [
+    'Я кажу ТАК на «Прогулянку» (понеділок, 5 січня, 16:00)! 💖',
+    'Інший день або час: у неділю',
+    ...rest,
+  ]);
+  assert.deepEqual(reply(full, choices, { ...said, step: 'other' }).split('\n'), [
+    'Хочу на «Прогулянку», але краще в інший день або час: у неділю 💌',
+    ...rest,
+  ]);
 });
 
 test('збережена відповідь вертається вся, а зіпсована не ламає запрошення', () => {
@@ -66,8 +93,6 @@ test('чотири сполучення: одна чи кілька відпов
     assert.deepEqual(labels(writeOwn(stage, written, '  ')), ['🍕 Піца', '🍣 Суші'], 'стерте своє зникає');
     assert.deepEqual(pickedIn([stage], { [stage.id]: written }).at(-1).label, 'вареники');
   }
-  const [stage] = invite({}, 2).stages;
-  assert.match(replyText(invite({}, 2), { [stage.id]: writeOwn(stage, [], '🌮 тако') }, 0, ''), /вибір: 🌮 тако$/);
 });
 
 test('дати: етап є, лише коли є з чого вибирати, а минулі не пропонуємо', () => {
@@ -86,7 +111,7 @@ test('дати: етап є, лише коли є з чого вибирати, 
   const [stage] = guestStages(two);
   assert.equal(stage.own, true);
   const chosen = { [DATE_STAGE]: pickOption(stage, [], stage.options[1]) };
-  assert.match(replyText(two, chosen, 0, ''), /^Я кажу ТАК на «Прогулянку» \(субота, 10 січня, 16:00\)! 💖$/);
+  assert.equal(reply(two, chosen), 'Я кажу ТАК на «Прогулянку» (субота, 10 січня, 16:00)! 💖\nМісце: 🌳 Парк');
   assert.equal(chosenTicket(two.ticket, chosen).date, '2099-01-10');
   assert.equal(chosenTicket(invite({ dt: '2099-01-05' }).ticket, chosen).date, '2099-01-05', 'дату вже прибрали');
 
@@ -95,9 +120,5 @@ test('дати: етап є, лише коли є з чого вибирати, 
     (({ date, time, day }) => [date, time, day])(chosenTicket(two.ticket, own)),
     ['', '', 'у неділю о 15:00'],
   );
-  assert.match(replyText(two, own, 0, ''), /\(у неділю о 15:00\)! 💖$/);
-  assert.equal(
-    otherDayText(two, ' у неділю '),
-    'Хочу на «Прогулянку», але краще в інший день або час: у неділю 💌',
-  );
+  assert.match(reply(two, own), /\(у неділю о 15:00\)! 💖\n/);
 });
