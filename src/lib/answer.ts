@@ -12,6 +12,20 @@ export const OWN_OPTION = 'own';
 /** Обране на кожному етапі */
 export type Choices = Record<string, StageChoice[]>;
 
+/** Те, що людина вже відповіла: лишається на її пристрої, а в інший браузер їде в адресі */
+export interface SavedAnswer {
+  step: string;
+  /** Етап, на якому зупинились */
+  stageId?: string;
+  choices: Choices;
+  dodgeCount: number;
+  note: string;
+  otherDay: string;
+  status: 'idle' | 'sending' | 'sent' | 'notified' | 'manual';
+  /** Людина перейшла в цей браузер по файл календаря */
+  calendar?: boolean;
+}
+
 const allDates = ({ date, extraDates = [] }: TicketInfo) => [...new Set([date, ...extraDates])].filter(isIsoDate);
 
 /** Дати, які ще не минули. Якщо минули всі, лишається основна */
@@ -64,6 +78,21 @@ export function chosenTicket(ticket: TicketInfo, choices: Choices): TicketInfo &
   // У конструкторі обрану в превʼю дату могли вже прибрати
   const date = allDates(ticket).find((d) => d === picked?.optionId) ?? openDates(ticket)[0];
   return { ...ticket, date, day: formatTicketDate(date) };
+}
+
+/** null — відповіді ще немає або це щось інше: адресу міг зібрати хто завгодно, а сторінка не має впасти */
+export function readAnswer(json: string | null): SavedAnswer | null {
+  try {
+    const answer = JSON.parse(json ?? 'null') as SavedAnswer;
+    const picked = Object.values(answer.choices).flatMap((list) =>
+      list.flatMap((c) => [c.stageTitle, c.optionId, c.emoji, c.label]),
+    );
+    if (![answer.note, answer.otherDay, ...picked].every((text) => typeof text === 'string')) return null;
+    // Закрили посеред надсилання: чи дійшло, невідомо, тож просимо надіслати ще раз
+    return answer.status === 'sending' ? { ...answer, status: 'manual' } : answer;
+  } catch {
+    return null;
+  }
 }
 
 /** Повідомлення, яке людина надсилає з квитка */

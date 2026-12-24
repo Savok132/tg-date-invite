@@ -13,7 +13,8 @@ process.env.TELEGRAM_BOT_TOKEN = 'test';
 const { encodeCompact } = await import('../bot/index.mjs');
 const { decodeInvitePayloadAsync } = await import('../src/lib/codec.ts');
 
-const pages = await servePages(path.join(import.meta.dirname, '..', 'dist'));
+const dist = path.join(import.meta.dirname, '..', 'dist');
+const pages = await servePages(dist);
 const chrome = await launch();
 let failed = 0;
 const step = async (name, fn) => {
@@ -27,14 +28,28 @@ const base = {
   ti: 'Прогулянку', dt: '2027-01-05', tm: '16:00', lo: 'Парк', le: '🌳', no: 'До зустрічі!',
 };
 const link = (c, extra = '') => `${pages.base}?d=${encodeCompact(c)}${extra}`;
+/** Файли календаря, які сторінка віддала на завантаження */
+const keepIcs = 'window.__ics = []; const c = URL.createObjectURL; URL.createObjectURL = (b) => { b.text().then((t) => window.__ics.push(t)); return c.call(URL, b); };';
+const reload = async (p) => {
+  await p.evaluate('window.__old = true; location.reload()');
+  await p.waitFor('!window.__old && !!document.querySelector("#root button")', 'перезавантаження');
+};
 /** Посилання з вікна «Запрошення готове!» */
 const readyLink = async (p) => {
   await p.tap('Копіювати посилання');
   return new URL(await p.waitFor('window.__copied', 'скопійоване посилання'));
 };
 
+await step('картинка посилання: лежить на сайті, розмір і вага підходять месенджерам', () => {
+  const html = fs.readFileSync(path.join(dist, 'index.html'), 'utf8');
+  const [, file] = html.match(/og:image" content="https:\/\/[^"]+\/tg-date-invite\/([^"]+)"/);
+  const png = fs.readFileSync(path.join(dist, file));
+  assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1200, 630]);
+  assert.ok(png.length < 600_000, `${png.length} байтів`);
+});
+
 await step('телефон: від серця до відповіді без username', async () => {
-  const p = await chrome.newPage(link(base, '#tgWebAppData=secret%3D1&tgWebAppVersion=8.0&tgWebAppPlatform=ios'), { mobile: true });
+  const p = await chrome.newPage(link(base, '#tgWebAppData=secret%3D1&tgWebAppVersion=8.0&tgWebAppPlatform=ios'), { mobile: true, init: keepIcs });
   await p.waitText('Для: Оля');
   assert.equal(await p.evaluate('window.__seen.has("studio-layout")'), false, 'конструктор блимнув');
   assert.equal(await p.evaluate('window.Telegram.WebApp.platform'), 'ios');
@@ -86,15 +101,35 @@ await step('телефон: від серця до відповіді без use
   assert.equal(share.searchParams.get('text'),
     'Я кажу ТАК на «Прогулянку» (вівторок, 5 січня, 16:00)! 💖\nМій вибір: 🍕 Піца, 🎬 Кіно\nКнопка «Подумаю» тікала 2×\nКоментар: Чекаю & радію 100%');
   assert.doesNotMatch(url, /tgWebAppData|secret|\+/);
+  // Файл календаря Mini App не завантажить, тож відкриває квиток з усіма відповідями у звичайному браузері
+  await p.evaluate('window.Telegram.WebApp.openLink = (u) => window.__tg.push(u)');
+  await p.tap('Додати в календар'); await p.tap('Apple / .ics');
+  const [, outside] = await p.waitFor('window.__tg.length === 2 && window.__tg');
+  assert.doesNotMatch(outside, /tgWebAppData|secret/);
+  assert.deepEqual(await p.evaluate('window.__ics'), []);
   assert.deepEqual(p.requests.filter((r) => /\/api\//.test(r)), []);
   assert.deepEqual(p.logs, []);
   await p.close();
+
+  const safari = await chrome.newPage(outside, { mobile: true, init: keepIcs });
+  await safari.waitText('Принтер квитків');
+  for (const t of ['🍕 Піца', '🎬 Кіно']) assert.ok((await safari.text()).includes(t), t);
+  assert.equal(await safari.evaluate('document.querySelector(".ticket-actions input").value'), 'Чекаю & радію 100%');
+  assert.equal(await safari.evaluate('location.hash'), '', 'відповідь уже на пристрої');
+  await sleep(1500);
+  await safari.shot(path.join(shots, '20-calendar.png'));
+  const seen = await safari.evaluate(`(() => { const r = document.activeElement.getBoundingClientRect();
+    return { text: document.activeElement.innerText, inside: r.top >= 0 && r.bottom <= innerHeight }; })()`);
+  assert.deepEqual(seen, { text: 'Apple / .ics', inside: true });
+  await safari.tap('Apple / .ics');
+  assert.match((await safari.waitFor('window.__ics.length && window.__ics'))[0], /DTSTART:20270105T160000/);
+  await safari.waitText('Файл не зʼявився?');
+  assert.deepEqual(safari.logs, []);
+  await safari.close();
 });
 
 await step('компʼютер: username, миша, календар', async () => {
-  const p = await chrome.newPage(link({ ...base, u: 'ivan_test', lu: 'maps.example/x' }), {
-    init: 'window.__ics = []; const c = URL.createObjectURL; URL.createObjectURL = (b) => { b.text().then((t) => window.__ics.push(t)); return c.call(URL, b); };',
-  });
+  const p = await chrome.newPage(link({ ...base, u: 'ivan_test', lu: 'maps.example/x' }), { init: keepIcs });
   assert.equal(p.requests.some((r) => r.includes('telegram.org')), false, 'у браузері скрипт Telegram зайвий');
   await p.tap('.intro-heart-btn');
   await p.tap('Так');
@@ -104,6 +139,7 @@ await step('компʼютер: username, миша, календар', async () 
   await p.waitText('Спроб натиснути «Подумаю»: 1');
   await p.tap('Звісно'); await p.tap('Суші'); await p.waitText('Етап 2 з 2'); await p.tap('Кава');
   await p.waitText('Відповісти в Telegram');
+  assert.equal(await p.evaluate('document.querySelector(".ticket-actions .btn-primary").target'), '', 'нове вікно вбудований браузер може й не відкрити');
   await p.tap('.ticket-actions .btn-primary');
   await p.tap('Карта');
   await p.tap('Додати в календар');
@@ -115,6 +151,8 @@ await step('компʼютер: username, миша, календар', async () 
   assert.match(opened[2], /dates=20270105T160000%2F20270105T180000/);
   const [ics] = await p.waitFor('window.__ics.length && window.__ics');
   assert.match(ics, /DTSTAMP:\d{8}T\d{6}Z\r\nDTSTART:20270105T160000\r\nDTEND:20270105T180000\r\n/);
+  // Хто перейде з вбудованого браузера у звичайний через його меню, забере відповідь в адресі
+  assert.match(await p.evaluate('location.hash'), /^#a=[\w-]+$/);
   await sleep(1300);
   await p.shot(path.join(shots, '4-desktop-ticket.png'));
   // «Ще раз» починає спочатку
@@ -183,6 +221,49 @@ await step('кілька відповідей, свій варіант і виб
   await p.close();
 });
 
+await step('закрили й відкрили: відповідь на місці', async () => {
+  const p = await chrome.newPage(link(rich), { mobile: true });
+  await p.tap('.intro-heart-btn'); await p.tap('Так'); await p.waitText('Підемо гуляти?');
+  await reload(p);
+  await p.waitText('Для: Оля');
+  await p.tap('.intro-heart-btn'); await p.tap('Так'); await p.tap('Звісно');
+  await p.tap('середа, 7 січня');
+  await p.waitText('Можна обрати кілька');
+  await p.tap('Піца');
+  await p.fill('.guest-field input', 'Вареники');
+  await reload(p);
+  // Посеред плану — на тому самому етапі, а вибір видно
+  await p.waitText('Етап 2 з 3');
+  await p.waitText('Далі · обрано 2');
+  await p.tap('Далі'); await p.waitText('Етап 3 з 3'); await p.tap('Кава');
+  await p.waitText('Принтер квитків');
+  await p.fill('.ticket-actions input', 'Чекаю');
+  await reload(p);
+  await p.waitText('Принтер квитків');
+  await p.tap('Відповісти в Telegram');
+  assert.equal(await lastReply(p),
+    'Я кажу ТАК на «Прогулянку» (середа, 7 січня, 16:00)! 💖\nМій вибір: 🍕 Піца, 🥟 Вареники, ☕ Кава\nКоментар: Чекаю');
+  // Після «Apple» відповідь є ще й в адресі, і стара вона нову не затирає
+  await p.tap('Додати в календар'); await p.tap('Apple / .ics'); await p.waitText('Файл не зʼявився?');
+  await p.fill('.ticket-actions input', 'Чекаю дуже');
+  await reload(p);
+  await p.waitText('Принтер квитків');
+  assert.equal(await p.evaluate('document.querySelector(".ticket-actions input").value'), 'Чекаю дуже');
+  await p.tap('Apple / .ics'); await p.waitText('Файл не зʼявився?');
+  await p.tap('Ще раз');
+  await reload(p);
+  await p.waitText('Для: Оля');
+
+  // Інше запрошення на тому ж пристрої починається спочатку, а чужа відповідь в адресі його не ламає
+  for (const other of [link({ ...rich, r: 'Марта' }), link({ ...rich, r: 'Марта' }, '#a=e30')]) {
+    await p.evaluate(`window.__old = true; location.href = ${JSON.stringify(other)}; location.hash.startsWith('#a=') && location.reload()`);
+    await p.waitFor('!window.__old && document.body.innerText.toUpperCase().includes("ДЛЯ: МАРТА")', 'інше запрошення');
+    assert.equal(await p.evaluate('location.hash'), '');
+  }
+  assert.deepEqual(p.logs, []);
+  await p.close();
+});
+
 await step('«Інший день або час» замість мовчазної відмови', async () => {
   const p = await chrome.newPage(link(rich), { mobile: true });
   await p.tap('.intro-heart-btn'); await p.tap('Так'); await p.waitText('Підемо гуляти?');
@@ -196,10 +277,16 @@ await step('«Інший день або час» замість мовчазн�
   await p.shot(path.join(shots, '17-offer.png'));
   await p.tap('Інший день або час');
   await p.waitText('Коли тобі зручніше?');
+  await p.fill('.guest-field input', 'у неділю');
+  await reload(p);
+  await p.waitText('Коли тобі зручніше?');
   await p.fill('.guest-field input', 'у неділю після 15:00');
   await p.shot(path.join(shots, '18-other.png'));
   await p.tap('Відповісти в Telegram');
   assert.equal(await lastReply(p), 'Хочу на «Прогулянку», але краще в інший день або час: у неділю після 15:00 💌');
+  await p.evaluate('document.querySelector(".guest-field input").focus()');
+  await p.s('Input.dispatchKeyEvent', { type: 'keyDown', text: '\r', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  await p.waitFor('window.__opened.length === 2 && window.__opened[0] === window.__opened[1]', 'Enter працює, як посилання');
   assert.deepEqual(p.logs, []);
   await p.close();
 
@@ -614,7 +701,9 @@ await step('вузькі екрани 320, 360, 390: усе влазить', asy
     await v.tap('Далі'); await v.waitText('Чим займемось'); await check(v, 'етап із 8 варіантів');
     await v.shot(path.join(shots, `dense-${width}.png`));
     await v.tap('Кіно'); await v.waitFor(`!!document.querySelector('.ticket-actions')`, 'квиток'); await sleep(1500);
+    await v.tap('Додати в календар'); await v.tap('Apple / .ics'); await v.waitText('Файл не зʼявився?');
     await check(v, 'квиток');
+    await v.shot(path.join(shots, `ticket-${width}.png`));
     await v.close();
   }
   assert.deepEqual(found, []);

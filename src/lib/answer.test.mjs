@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { chosenTicket, DATE_STAGE, guestStages, otherDayText, pickedIn, pickOption, replyText, writeOwn } from './answer.ts';
+import {
+  chosenTicket,
+  DATE_STAGE,
+  guestStages,
+  otherDayText,
+  pickedIn,
+  pickOption,
+  readAnswer,
+  replyText,
+  writeOwn,
+} from './answer.ts';
 import { fromCompact } from './codec.ts';
 import { futureDateIso } from './defaults.ts';
 
@@ -19,6 +29,20 @@ test('старе запрошення: ті самі етапи й той сам
     'Я кажу ТАК на «Прогулянку» (понеділок, 5 січня, 16:00)! 💖\nМій вибір: 🍕 Піца\nКнопка «Подумаю» тікала 2×\nКоментар: Чекаю',
   );
   assert.equal(replyText(invite({ dt: '', tm: '', st: [] }), {}, 0, ''), 'Я кажу ТАК на «Прогулянку» (Скоро)! 💖');
+});
+
+test('збережена відповідь вертається вся, а зіпсована не ламає запрошення', () => {
+  const [stage] = invite().stages;
+  const choices = { [stage.id]: pickOption(stage, [], stage.options[0]) };
+  const answer = { step: 'ticket', stageId: stage.id, choices, dodgeCount: 2, note: 'Чекаю', otherDay: '', status: 'sent' };
+  const read = (changes) => readAnswer(JSON.stringify({ ...answer, ...changes }));
+  assert.deepEqual(read(), answer);
+  assert.equal(read({ status: 'sending' }).status, 'manual', 'чи дійшла, невідомо');
+  for (const bad of [null, '', '{', 'null', '5', '{}']) assert.equal(readAnswer(bad), null, bad);
+  for (const list of ['Піца', null, [null], [{}], [{ ...choices[stage.id][0], label: 5 }]]) {
+    assert.equal(read({ choices: { [stage.id]: list } }), null, JSON.stringify(list));
+  }
+  assert.equal(read({ note: null }), null);
 });
 
 test('чотири сполучення: одна чи кілька відповідей, зі своєю і без', () => {

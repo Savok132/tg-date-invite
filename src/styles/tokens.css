@@ -166,6 +166,11 @@ a {
   text-decoration: none;
 }
 
+/* Рамка для клавіатури лишається, але не чорна */
+:focus-visible {
+  outline-color: var(--accent-strong);
+}
+
 img,
 svg,
 video {

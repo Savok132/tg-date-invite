@@ -24,6 +24,7 @@ import {
   replyText,
   writeOwn,
   type Choices,
+  type SavedAnswer,
 } from '../lib/answer';
 import { DODGE_PHRASES } from '../lib/defaults';
 import { isIsoDate } from '../lib/id';
@@ -34,9 +35,10 @@ import {
   hapticImpact,
   hapticSelection,
   hapticSuccess,
+  isInsideTelegram,
   openExternalUrl,
 } from '../lib/telegram';
-import { submitInviteResponse } from '../lib/api';
+import { answerUrl, loadAnswer, saveAnswer, submitInviteResponse } from '../lib/api';
 import { FloatingHeartsBg, IntroBg } from './Backgrounds';
 import { CatsIllustration } from './CatsIllustration';
 import { CatSticker, PawPrint } from './CatSticker';
@@ -54,6 +56,8 @@ export interface ViewerJumpTarget {
 
 interface InviteViewerProps {
   invite: InviteConfig;
+  /** Посилання, з яким прийшла людина: під ним памʼятаємо її відповідь. Перегляд автора нічого не памʼятає */
+  inviteRef?: string | null;
   previewMode?: boolean;
   /** Автор дивиться своє запрошення на весь екран */
   ownPreview?: boolean;
@@ -82,24 +86,34 @@ const DODGE_SLOTS: Array<{ x: number; y: number }> = [
 
 export function InviteViewer({
   invite,
+  inviteRef = null,
   previewMode = false,
   ownPreview = false,
   jumpTarget = null,
   onStepChange,
   onBackToCreator,
 }: InviteViewerProps) {
-  const [step, setStep] = useState<ViewerStep>(jumpTarget?.step || 'intro');
-  const [stageIndex, setStageIndex] = useState(0);
-  const [choices, setChoices] = useState<Choices>({});
-  const [dodgeCount, setDodgeCount] = useState(0);
+  const stages = guestStages(invite);
+  const [saved] = useState(() => (inviteRef ? loadAnswer(inviteRef) : null));
+  const [step, setStep] = useState<ViewerStep>(() => {
+    if (jumpTarget) return jumpTarget.step;
+    // Хто вже сказав «так», продовжує з того самого місця, а решта бачить запрошення спочатку
+    if (saved?.step === 'ticket' || saved?.step === 'other') return saved.step;
+    return saved?.step === 'stages' && stages.length ? 'stages' : 'intro';
+  });
+  // За id, а не за номером: коли дати минули, етапу з вибором дати вже немає
+  const [stageIndex, setStageIndex] = useState(() => Math.max(0, stages.findIndex(({ id }) => id === saved?.stageId)));
+  const [choices, setChoices] = useState<Choices>(saved?.choices ?? {});
+  const [dodgeCount, setDodgeCount] = useState(saved?.dodgeCount ?? 0);
   const [dodgePos, setDodgePos] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [hoveringYes, setHoveringYes] = useState(false);
   const [burst, setBurst] = useState<BurstEvent | null>(null);
-  const [calendarMenu, setCalendarMenu] = useState(false);
+  const [calendarMenu, setCalendarMenu] = useState(Boolean(saved?.calendar));
+  const [fileHint, setFileHint] = useState(false);
   const [printKey, setPrintKey] = useState(0);
-  const [responseStatus, setResponseStatus] = useState<'idle' | 'sending' | 'sent' | 'notified' | 'manual'>('idle');
-  const [guestNote, setGuestNote] = useState('');
-  const [otherDay, setOtherDay] = useState('');
+  const [responseStatus, setResponseStatus] = useState<SavedAnswer['status']>(saved?.status ?? 'idle');
+  const [guestNote, setGuestNote] = useState(saved?.note ?? '');
+  const [otherDay, setOtherDay] = useState(saved?.otherDay ?? '');
   const sentOnceRef = useRef(false);
   const advanceTimerRef = useRef<number | undefined>(undefined);
   const lastJumpSeqRef = useRef<number>(-1);
@@ -110,9 +124,21 @@ export function InviteViewer({
   // Двокрапка, як на подарунковій бірці: імʼя вписують і як «Оля», і як «Олі»
   const forWhom = recipient && `Для: ${recipient}`;
 
-  const stages = guestStages(invite);
   const currentStage = stages[Math.min(stageIndex, stages.length - 1)];
   const picked = choices[currentStage?.id] ?? [];
+
+  const answer: SavedAnswer = {
+    step,
+    stageId: currentStage?.id,
+    choices,
+    dodgeCount,
+    note: guestNote,
+    otherDay,
+    status: responseStatus,
+  };
+  useEffect(() => {
+    if (inviteRef) saveAnswer(inviteRef, answer);
+  }, [step, stageIndex, choices, dodgeCount, guestNote, otherDay, responseStatus]);
 
   const goStep = (next: ViewerStep) => {
     setStep(next);
@@ -210,6 +236,7 @@ export function InviteViewer({
     setDodgeCount(0);
     setDodgePos({ x: 0, y: 0 });
     setCalendarMenu(false);
+    setFileHint(false);
     sentOnceRef.current = false;
     setResponseStatus('idle');
   };
@@ -221,13 +248,43 @@ export function InviteViewer({
   const needsReply = !invite.id || responseStatus === 'manual';
   const replyLabel = invite.senderUsername ? 'Відповісти в Telegram' : 'Надіслати відповідь';
 
-  const sendInTelegram = (text: string) =>
-    openExternalUrl(
-      invite.senderUsername
-        ? `https://t.me/${invite.senderUsername}?text=${encodeURIComponent(text)}`
-        : // Без ?d= і #hash: у хеші Telegram тримає підписані дані людини, їх пересилати не можна
-          buildTelegramShareUrl(window.location.origin + window.location.pathname, text),
-    );
+  // Звичайне посилання в тій самій вкладці: нові вікна вбудовані браузери часто не відкривають, а відповідь
+  // памʼятає пристрій. Авторові, який лише дивиться, нове вікно зберігає конструктор
+  const replyLink = (text: string, look: string) => (
+    <a
+      className={`btn btn-full ${look}`}
+      href={
+        invite.senderUsername
+          ? `https://t.me/${invite.senderUsername}?text=${encodeURIComponent(text)}`
+          : // Без ?d= і #hash: у хеші Telegram тримає підписані дані людини, їх пересилати не можна
+            buildTelegramShareUrl(window.location.origin + window.location.pathname, text)
+      }
+      target={inviteRef ? undefined : '_blank'}
+      rel="noreferrer"
+      onClick={(e) => {
+        if (!isInsideTelegram()) return;
+        e.preventDefault();
+        openExternalUrl(e.currentTarget.href);
+      }}
+    >
+      <Send size={18} />
+      {replyLabel}
+    </a>
+  );
+
+  const addToAppleCalendar = () => {
+    hapticSuccess();
+    const url = inviteRef && answerUrl(inviteRef, answer);
+    // Mini App файл не завантажить, тому відкриває те саме у звичайному браузері
+    if (url && isInsideTelegram()) {
+      openExternalUrl(url);
+      return;
+    }
+    downloadIcsFile({ ...invite, ticket }, plan);
+    // Інші вбудовані браузери людина залишає сама, через їхнє меню, і відповідь поїде в адресі
+    if (url) window.history.replaceState(null, '', url);
+    setFileHint(true);
+  };
 
   const yesScale = Math.min(1.24, 1 + dodgeCount * 0.055);
   const noButtonLabel = offersOtherDay
@@ -436,7 +493,8 @@ export function InviteViewer({
                 className="viewer-card"
                 onSubmit={async (e) => {
                   e.preventDefault();
-                  if (needsReply) return sendInTelegram(otherDayText(invite, otherDay));
+                  // Enter у полі — те саме, що дотик до посилання
+                  if (needsReply) return e.currentTarget.querySelector('a')?.click();
                   if (!(await sendResponse(false, [], otherDay))) return;
                   setOtherDay('');
                   hapticSuccess();
@@ -460,14 +518,18 @@ export function InviteViewer({
                     onChange={(e) => setOtherDay(e.target.value)}
                   />
                 </label>
-                <button
-                  type="submit"
-                  className="btn btn-primary btn-full"
-                  disabled={!otherDay.trim() || responseStatus === 'sending'}
-                >
-                  <Send size={18} />
-                  {needsReply ? replyLabel : 'Надіслати'}
-                </button>
+                {needsReply && otherDay.trim() ? (
+                  replyLink(otherDayText(invite, otherDay), 'btn-primary')
+                ) : (
+                  <button
+                    type="submit"
+                    className="btn btn-primary btn-full"
+                    disabled={!otherDay.trim() || responseStatus === 'sending'}
+                  >
+                    <Send size={18} />
+                    {needsReply ? replyLabel : 'Надіслати'}
+                  </button>
+                )}
                 {sentPill}
                 <button type="button" className="back-link" onClick={() => goStep('question')}>
                   <ArrowLeft size={15} />
@@ -639,9 +701,9 @@ export function InviteViewer({
                         })()}
                       </svg>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.72rem', fontWeight: 900 }}>
-                        <span>♥ ♥ ♥</span>
+                        <span>♥&nbsp;♥&nbsp;♥</span>
                         <span>{forWhom || 'ДЛЯ ТЕБЕ'}</span>
-                        <span>♥ ♥ ♥</span>
+                        <span>♥&nbsp;♥&nbsp;♥</span>
                       </div>
                     </div>
                   </div>
@@ -683,14 +745,10 @@ export function InviteViewer({
                     </div>
                   )}
 
-                  <button
-                    type="button"
-                    className={`btn btn-full ${needsReply ? 'btn-primary' : 'btn-secondary'}`}
-                    onClick={() => sendInTelegram(replyText(invite, choices, dodgeCount, guestNote))}
-                  >
-                    <Send size={18} />
-                    {replyLabel}
-                  </button>
+                  {replyLink(
+                    replyText(invite, choices, dodgeCount, guestNote),
+                    needsReply ? 'btn-primary' : 'btn-secondary',
+                  )}
 
                   {isIsoDate(ticket.date) && (
                     <button
@@ -705,14 +763,8 @@ export function InviteViewer({
 
                   {calendarMenu && (
                     <div className="viewer-btn-row" style={{ animation: 'popIn 0.2s ease' }}>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => {
-                          downloadIcsFile({ ...invite, ticket }, plan);
-                          hapticSuccess();
-                        }}
-                      >
+                      {/* autoFocus прокручує сюди того, хто прийшов по файл в інший браузер */}
+                      <button type="button" autoFocus className="btn btn-secondary btn-sm" onClick={addToAppleCalendar}>
                         Apple / .ics
                       </button>
                       <button
@@ -722,6 +774,12 @@ export function InviteViewer({
                       >
                         Google Calendar
                       </button>
+                    </div>
+                  )}
+                  {calendarMenu && fileHint && (
+                    <div className="info-banner" role="status">
+                      Файл не зʼявився? Відкрий цю сторінку у звичайному браузері (меню ⋯ або ⋮ угорі) і натисни
+                      «Apple / .ics» ще раз. Твій вибір там уже буде.
                     </div>
                   )}
 

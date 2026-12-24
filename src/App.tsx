@@ -10,6 +10,7 @@ import {
   loadInvite,
   saveDraft,
   STATIC_CONFIG,
+  takeAnswerFromUrl,
   UNDO_MS,
 } from './lib/api';
 import { initTelegramApp } from './lib/telegram';
@@ -46,6 +47,7 @@ export function App() {
     initTelegramApp();
     void fetchServerConfig().then(setServerConfig);
     if (!inviteRef) return;
+    takeAnswerFromUrl(inviteRef);
     void loadInvite(inviteRef).then((invite) => {
       setLoadingInvite(false);
       if (!editRef || !invite) {
@@ -80,7 +82,14 @@ export function App() {
 
   if (route === 'view') {
     if (viewingInvite) {
-      return <InviteViewer invite={viewingInvite} ownPreview={ownPreview} onBackToCreator={backToCreator} />;
+      return (
+        <InviteViewer
+          invite={viewingInvite}
+          inviteRef={ownPreview ? null : inviteRef}
+          ownPreview={ownPreview}
+          onBackToCreator={backToCreator}
+        />
+      );
     }
     return (
       <div

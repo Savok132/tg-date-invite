@@ -42,7 +42,7 @@ export interface CompactInvite {
   no?: string; // ticket note
 }
 
-function bytesToBase64Url(bytes: Uint8Array): string {
+export function bytesToBase64Url(bytes: Uint8Array): string {
   let binary = '';
   for (let i = 0; i < bytes.length; i++) {
     binary += String.fromCharCode(bytes[i]);
@@ -50,7 +50,7 @@ function bytesToBase64Url(bytes: Uint8Array): string {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
 }
 
-function base64UrlToBytes(str: string): Uint8Array {
+export function base64UrlToBytes(str: string): Uint8Array {
   const cleaned = str.replace(/[^A-Za-z0-9_-]/g, '');
   const padded = cleaned.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((cleaned.length + 3) % 4);
   const binary = atob(padded);

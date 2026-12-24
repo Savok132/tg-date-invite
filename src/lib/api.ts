@@ -4,7 +4,10 @@ import type {
   SavedInviteMeta,
   ServerConfig,
 } from '../types/invite';
+import { readAnswer, type SavedAnswer } from './answer';
 import {
+  base64UrlToBytes,
+  bytesToBase64Url,
   decodeInvitePayloadAsync,
   encodeInviteCompactAsync,
   fromCompact,
@@ -16,6 +19,9 @@ import { getSenderUsername, getStartParam, getTgInitData, getTgUser } from './te
 
 const SAVED_KEY = 'tg_date_invite_saved_v1';
 const DRAFT_KEY = 'tg_date_invite_draft_v1';
+/** Далі в ключі — саме запрошення: у кожного своя відповідь */
+const ANSWER_KEY = 'tg_date_invite_answer_v1:';
+const ANSWER_HASH = '#a=';
 
 /** Скільки часу є, щоб натиснути «Повернути» */
 export const UNDO_MS = 6000;
@@ -231,6 +237,45 @@ export function saveDraft(invite: InviteConfig): void {
   } catch {
     // Сховище повне або вимкнене: конструктор працює й так
   }
+}
+
+/** Що людина вже відповіла на це запрошення з цього пристрою */
+export function loadAnswer(ref: string): SavedAnswer | null {
+  try {
+    return readAnswer(localStorage.getItem(ANSWER_KEY + ref));
+  } catch {
+    return null;
+  }
+}
+
+export function saveAnswer(ref: string, answer: SavedAnswer): void {
+  try {
+    localStorage.setItem(ANSWER_KEY + ref, JSON.stringify(answer));
+    // Інакше перезавантаження повернуло б з адреси стару відповідь
+    if (window.location.hash.startsWith(ANSWER_HASH)) window.history.replaceState(null, '', answerUrl(ref, answer));
+  } catch {
+    // Сховище вимкнене або Safari просить міняти адресу рідше: запрошення працює й так
+  }
+}
+
+/** Адреса, яка в іншому браузері відкриє запрошення разом із відповіддю, а на квитку — одразу календар */
+export function answerUrl(ref: string, answer: SavedAnswer): string {
+  const json = JSON.stringify({ ...answer, calendar: answer.step === 'ticket' });
+  const packed = bytesToBase64Url(new TextEncoder().encode(json));
+  return `${window.location.origin}${window.location.pathname}?d=${encodeURIComponent(ref)}${ANSWER_HASH}${packed}`;
+}
+
+/** Забирає відповідь з адреси на пристрій */
+export function takeAnswerFromUrl(ref: string): void {
+  const { hash, pathname, search } = window.location;
+  if (!hash.startsWith(ANSWER_HASH)) return;
+  try {
+    const answer = readAnswer(new TextDecoder().decode(base64UrlToBytes(hash.slice(ANSWER_HASH.length))));
+    if (answer) saveAnswer(ref, answer);
+  } catch {
+    // Адресу скопійовано не повністю: запрошення відкриється спочатку
+  }
+  window.history.replaceState(null, '', pathname + search);
 }
 
 function saveInviteMeta(meta: SavedInviteMeta): SavedInviteMeta {

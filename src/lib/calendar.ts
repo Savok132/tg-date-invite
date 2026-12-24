@@ -51,11 +51,12 @@ export function getGoogleCalendarUrl(invite: InviteConfig, choices: StageChoice[
   return `https://calendar.google.com/calendar/render?${params.toString()}`;
 }
 
-export function downloadIcsFile(invite: InviteConfig, choices: StageChoice[]): void {
+export function buildIcs(invite: InviteConfig, choices: StageChoice[]): string {
   const [start, end] = eventDates(invite.ticket);
   const dateKind = invite.ticket.time ? '' : ';VALUE=DATE';
   const uid = `${invite.id || 'date'}-${Date.now()}@tg-date-invite`;
-  const lines = [
+  const title = escapeIcs(invite.ticket.title || 'Побачення');
+  return [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
     'PRODID:-//TG Date Invite//UK',
@@ -66,13 +67,23 @@ export function downloadIcsFile(invite: InviteConfig, choices: StageChoice[]): v
     `DTSTAMP:${new Date().toISOString().replace(/[-:]|\.\d+/g, '')}`,
     `DTSTART${dateKind}:${start}`,
     `DTEND${dateKind}:${end}`,
-    `SUMMARY:${escapeIcs(invite.ticket.title || 'Побачення')}`,
+    `SUMMARY:${title}`,
     `LOCATION:${escapeIcs(invite.ticket.location || '')}`,
     `DESCRIPTION:${escapeIcs(buildDescription(invite, choices))}`,
+    // За дві години, а для події на весь день — о 22:00 напередодні
+    'BEGIN:VALARM',
+    'ACTION:DISPLAY',
+    `DESCRIPTION:${title}`,
+    'TRIGGER:-PT2H',
+    'END:VALARM',
     'END:VEVENT',
     'END:VCALENDAR',
-  ];
-  const blob = new Blob([lines.join('\r\n')], { type: 'text/calendar;charset=utf-8' });
+    '',
+  ].join('\r\n');
+}
+
+export function downloadIcsFile(invite: InviteConfig, choices: StageChoice[]): void {
+  const blob = new Blob([buildIcs(invite, choices)], { type: 'text/calendar;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

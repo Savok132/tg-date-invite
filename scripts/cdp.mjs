@@ -102,6 +102,13 @@ export async function launch() {
     await s('Page.addScriptToEvaluateOnNewDocument', {
       // Своє «копіювання», щоб перевірка не чіпала буфер обміну того, хто її запустив
       source: `window.__opened = []; window.open = (...a) => { window.__opened.push(a[0]); return null; };
+        // Перехід у справжній Telegram забрав би сторінку посеред сценарію
+        addEventListener('click', (e) => {
+          const link = e.target.closest('a[href^="https://t.me/"]');
+          if (!link || e.defaultPrevented) return;
+          e.preventDefault();
+          window.__opened.push(link.href);
+        });
         Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t) => { window.__copied = t; } } });
         window.__seen = new Set();
         new MutationObserver(() => { for (const c of ['studio-layout', 'viewer-fullscreen']) if (document.querySelector('.' + c)) window.__seen.add(c); })
