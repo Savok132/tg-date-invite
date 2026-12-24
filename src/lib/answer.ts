@@ -97,10 +97,11 @@ export function readAnswer(json: string | null): SavedAnswer | null {
 
 /** Повідомлення, яке людина надсилає з квитка */
 export function replyText(invite: InviteConfig, choices: Choices, dodgeCount: number, note: string): string {
-  const { title, day, time } = chosenTicket(invite.ticket, choices);
+  const { title, day, time, location, locationEmoji } = chosenTicket(invite.ticket, choices);
   const plan = pickedIn(invite.stages, choices);
   return [
     `Я кажу ТАК на «${title || 'Побачення'}» (${[day, time].filter(Boolean).join(', ')})! 💖`,
+    location.trim() && `Місце: ${locationEmoji || '📍'} ${location.trim()}`,
     plan.length > 0 && `Мій вибір: ${plan.map(choiceText).join(', ')}`,
     dodgeCount > 0 && `Кнопка «${invite.questionNoLabel || 'Подумаю'}» тікала ${dodgeCount}×`,
     note.trim() && `Коментар: ${note.trim()}`,

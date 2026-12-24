@@ -246,7 +246,7 @@ export default {
           const who = entry.responderUsername
             ? `${escapeHtml(whoBase)} (@${escapeHtml(entry.responderUsername)})`
             : escapeHtml(whoBase);
-          const { date, time } = record.invite.ticket ?? {};
+          const { date, time, location } = record.invite.ticket ?? {};
           // Дату з кількох людина обирає окремим етапом: «date» і «own» — id з src/lib/answer.ts
           const day = choices.find((c) => c.stageId === 'date');
           const when =
@@ -269,6 +269,7 @@ export default {
             `Від: <b>${who}</b>`,
             `Подія: ${escapeHtml(record.invite.ticket?.title || record.invite.title || 'Побачення')}`,
             entry.accepted ? when && `Коли: ${escapeHtml(when)}` : '🕒 <b>Хоче, але краще в інший день або час</b>',
+            entry.accepted && location && `Місце: ${escapeHtml(location)}`,
             entry.dodgeCount > 0
               ? `Спроб натиснути «${escapeHtml(record.invite.questionNoLabel || 'Подумаю')}»: <b>${entry.dodgeCount}</b> 😉`
               : '',
