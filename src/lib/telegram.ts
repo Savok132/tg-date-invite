@@ -32,6 +32,7 @@ interface TgWebApp {
   };
   setHeaderColor?: (color: string) => void;
   setBackgroundColor?: (color: string) => void;
+  disableVerticalSwipes?: () => void;
 }
 
 declare global {
@@ -65,6 +66,8 @@ export function initTelegramApp(): void {
     if (isInsideTelegram()) {
       tg.setHeaderColor?.('#fff8fb');
       tg.setBackgroundColor?.('#fff8fb');
+      // Інакше, гортаючи довгу форму вгору, легко випадково згорнути сайт
+      tg.disableVerticalSwipes?.();
     }
   } catch {
     // Ігноруємо помилки у старих клієнтах Telegram
@@ -135,6 +138,25 @@ export function openExternalUrl(url: string): void {
 /** Не через URLSearchParams: він пише пробіли як «+», і Telegram на iPhone так їх і показує */
 export function buildTelegramShareUrl(targetUrl: string, text: string): string {
   return `https://t.me/share/url?url=${encodeURIComponent(targetUrl)}&text=${encodeURIComponent(text)}`;
+}
+
+/** Повертає true, якщо текст справді скопійовано */
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    // Вбудовані браузери часто закривають Clipboard API, а старий спосіб у них працює
+    const field = document.createElement('textarea');
+    field.value = text;
+    field.readOnly = true; // інакше на телефоні вискочить клавіатура
+    field.style.cssText = 'position:fixed;opacity:0';
+    document.body.append(field);
+    field.select();
+    const copied = document.execCommand('copy');
+    field.remove();
+    return copied;
+  }
 }
 
 /**

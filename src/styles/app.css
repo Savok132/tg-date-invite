@@ -438,6 +438,29 @@
   font-size: 0.78rem;
 }
 
+/* «Більше налаштувань» */
+.more summary {
+  cursor: pointer;
+}
+
+.more summary::-webkit-details-marker {
+  display: none;
+}
+
+.more summary svg {
+  flex-shrink: 0;
+  color: var(--ink-muted);
+  transition: transform 0.2s ease;
+}
+
+.more[open] summary {
+  margin-bottom: 14px;
+}
+
+.more[open] summary svg {
+  transform: rotate(180deg);
+}
+
 .switch {
   position: relative;
   width: 46px;
@@ -1834,7 +1857,7 @@
   background: rgba(74, 59, 71, 0.46);
   backdrop-filter: blur(8px);
   display: grid;
-  /* Без minmax довге посилання розтягує вікно за край телефона */
+  /* Без minmax довгий рядок розтягує вікно за край телефона */
   grid-template-columns: minmax(0, 1fr);
   place-items: center;
   padding: 18px;
@@ -1958,27 +1981,6 @@
   background: var(--accent-pale);
 }
 
-.share-box {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px 8px 14px;
-  border-radius: 14px;
-  background: var(--accent-pale);
-  border: 1.5px solid var(--accent-soft);
-  margin: 10px 0;
-}
-
-.share-url {
-  flex: 1;
-  font-size: 0.82rem;
-  font-weight: 700;
-  color: var(--ink);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .info-banner {
   padding: 11px 13px;
   border-radius: 14px;
@@ -2053,6 +2055,23 @@
   box-shadow: 0 14px 32px rgba(74, 59, 71, 0.35);
   z-index: 100;
   animation: popIn 0.2s ease;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.toast button {
+  min-height: 32px;
+  margin: -4px -6px -4px 0;
+  padding: 0 6px;
+  border: 0;
+  background: none;
+  color: var(--accent-soft);
+  font: inherit;
+  font-weight: 900;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
 }
 
 /* Responsive */

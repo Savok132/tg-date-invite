@@ -1,15 +1,18 @@
 import { useEffect, useState } from 'react';
 import { FolderHeart, Heart, Sparkles } from 'lucide-react';
 import type { InviteConfig, SavedInviteMeta, ServerConfig } from './types/invite';
-import { createDefaultInvite } from './lib/defaults';
 import {
   fetchServerConfig,
+  getEditRef,
   getInviteRef,
   getSavedInvites,
+  loadDraft,
   loadInvite,
+  saveDraft,
   STATIC_CONFIG,
+  UNDO_MS,
 } from './lib/api';
-import { getSenderUsername, getTgUser, initTelegramApp } from './lib/telegram';
+import { initTelegramApp } from './lib/telegram';
 import { CatsIllustration } from './components/CatsIllustration';
 import { PawPrint } from './components/CatSticker';
 import { Constructor } from './components/Constructor';
@@ -20,34 +23,48 @@ type RouteMode = 'create' | 'my' | 'view';
 
 export function App() {
   // Рахуємо до першого показу, щоб замість запрошення не блимав конструктор
-  const [inviteRef] = useState(getInviteRef);
+  const [editRef] = useState(getEditRef);
+  const [inviteRef] = useState(() => editRef ?? getInviteRef());
   const [route, setRoute] = useState<RouteMode>(inviteRef ? 'view' : 'create');
-  const [draft, setDraft] = useState<InviteConfig>(() => ({
-    ...createDefaultInvite(),
-    senderName: getTgUser()?.first_name ?? '',
-    senderUsername: getSenderUsername(),
-  }));
+  const [draft, setDraft] = useState(loadDraft);
   const [viewingInvite, setViewingInvite] = useState<InviteConfig | null>(null);
   const [ownPreview, setOwnPreview] = useState(false);
   const [loadingInvite, setLoadingInvite] = useState(Boolean(inviteRef));
   const [serverConfig, setServerConfig] = useState<ServerConfig>(STATIC_CONFIG);
   const [savedList, setSavedList] = useState<SavedInviteMeta[]>(getSavedInvites);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ msg: string; undo?: () => void } | null>(null);
 
-  const showToast = (msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 2400);
+  const showToast = (msg: string, undo?: () => void) => {
+    const next = { msg, undo };
+    setToast(next);
+    window.setTimeout(() => setToast((cur) => (cur === next ? null : cur)), undo ? UNDO_MS : 2400);
   };
+
+  useEffect(() => saveDraft(draft), [draft]);
 
   useEffect(() => {
     initTelegramApp();
     void fetchServerConfig().then(setServerConfig);
     if (!inviteRef) return;
     void loadInvite(inviteRef).then((invite) => {
-      setViewingInvite(invite);
       setLoadingInvite(false);
+      if (!editRef || !invite) {
+        setViewingInvite(invite);
+        return;
+      }
+      // Після перезавантаження потрібна чернетка з правками, а не початкове запрошення
+      const url = new URL(window.location.href);
+      url.searchParams.delete('edit');
+      window.history.replaceState({}, '', url);
+      editCopy(invite);
     });
   }, [inviteRef]);
+
+  const editCopy = (invite: InviteConfig) => {
+    setDraft({ ...invite, id: undefined });
+    setRoute('create');
+    showToast('Відкрито копію для змін', () => setDraft(draft));
+  };
 
   // Власний перегляд іде без id: інакше автор сам собі надіслав би відповідь «ТАК»
   const openPreview = (invite: InviteConfig) => {
@@ -155,13 +172,29 @@ export function App() {
             items={savedList}
             onRefreshList={() => setSavedList(getSavedInvites())}
             onOpenViewer={openPreview}
+            onEdit={editCopy}
             onCreateNew={() => setRoute('create')}
             onToast={showToast}
           />
         )}
       </main>
 
-      {toast && <div className="toast">{toast}</div>}
+      {toast && (
+        <div className="toast" role="status">
+          <span>{toast.msg}</span>
+          {toast.undo && (
+            <button
+              type="button"
+              onClick={() => {
+                toast.undo?.();
+                setToast(null);
+              }}
+            >
+              Повернути
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

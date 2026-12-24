@@ -82,7 +82,9 @@ export async function launch() {
   });
 
   async function newPage(url, { mobile = false, init = '', width, height, blocked = [] } = {}) {
-    const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
+    // Окреме сховище для кожної сторінки: конструктор памʼятає чернетку, і сценарії змішалися б
+    const { browserContextId } = await send('Target.createBrowserContext');
+    const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId });
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
     const s = (m, p) => send(m, p, sessionId);
     const logs = [];
@@ -98,7 +100,9 @@ export async function launch() {
     await s('Emulation.setDeviceMetricsOverride', { width: width ?? (mobile ? 390 : 1280), height: height ?? (mobile ? 844 : 900), deviceScaleFactor: 1, mobile });
     if (mobile) await s('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
     await s('Page.addScriptToEvaluateOnNewDocument', {
+      // Своє «копіювання», щоб перевірка не чіпала буфер обміну того, хто її запустив
       source: `window.__opened = []; window.open = (...a) => { window.__opened.push(a[0]); return null; };
+        Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t) => { window.__copied = t; } } });
         window.__seen = new Set();
         new MutationObserver(() => { for (const c of ['studio-layout', 'viewer-fullscreen']) if (document.querySelector('.' + c)) window.__seen.add(c); })
           .observe(document, { childList: true, subtree: true });
@@ -157,7 +161,7 @@ export async function launch() {
       fs.writeFileSync(file, Buffer.from(data, 'base64'));
     };
     const text = () => evaluate('document.body.innerText');
-    const close = () => send('Target.closeTarget', { targetId });
+    const close = () => send('Target.disposeBrowserContext', { browserContextId });
     return { s, evaluate, waitFor, waitText, locate, tap, tapAt, fill, shot, text, close, logs, requests };
   }
 

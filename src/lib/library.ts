@@ -1,6 +1,6 @@
 import type { InviteConfig, InviteStage, InviteTheme } from '../types/invite';
 // Розширення .ts потрібне, щоб бот і тести читали цей файл напряму, без збірки
-import { futureDateIso } from './defaults.ts';
+import { createDefaultInvite, futureDateIso } from './defaults.ts';
 import { suggestEmoji } from './emoji.ts';
 import { makeId } from './id.ts';
 
@@ -308,22 +308,42 @@ export function findSet({ title, options }: InviteStage) {
   return STAGE_SETS.find((set) => set.title === title) ?? (common(best) ? best : undefined);
 }
 
-/** Імена, підписи кнопок і власні фото, голос чи відео шаблон не зачіпає */
-export const applyTemplate = (invite: InviteConfig, t: Template): InviteConfig => ({
-  ...invite,
-  title: t.title,
-  theme: t.theme,
-  questionText: t.question,
-  media: invite.media.url ? invite.media : { ...invite.media, type: 'image', preset: t.sticker },
-  stages: t.stages.map(([title, options]) => newStage(title, options)),
-  ticket: {
-    ...invite.ticket,
-    title: t.title,
-    date: futureDateIso(t.days),
-    time: t.time,
-    location: t.place,
-    locationEmoji: suggestEmoji(t.place, '📍'),
-    locationUrl: '',
-    note: t.note,
-  },
+const templateTicket = (t: Template) => ({
+  date: futureDateIso(t.days),
+  time: t.time,
+  location: t.place,
+  note: t.note,
 });
+
+/**
+ * Імена, підписи кнопок і власні фото, голос чи відео шаблон не зачіпає. Дату, час, місце й записку
+ * міняє, лише якщо там досі те, що поставив попередній шаблон або нове запрошення
+ */
+export function applyTemplate(invite: InviteConfig, t: Template): InviteConfig {
+  const { ticket } = invite;
+  // Заголовок запрошення людина не редагує, тож він показує, який шаблон був останнім
+  const last = TEMPLATES.find(({ title }) => title === invite.title);
+  const auto = last ? templateTicket(last) : createDefaultInvite().ticket;
+  const next = templateTicket(t);
+  const own = (key: keyof typeof next) => ticket[key] !== auto[key];
+  // Минула дата зі старої чернетки — не вибір людини
+  const past = Boolean(ticket.date) && ticket.date < futureDateIso(0);
+  return {
+    ...invite,
+    title: t.title,
+    theme: t.theme,
+    questionText: t.question,
+    media: invite.media.url ? invite.media : { ...invite.media, type: 'image', preset: t.sticker },
+    stages: t.stages.map(([title, options]) => newStage(title, options)),
+    ticket: {
+      ...ticket,
+      title: t.title,
+      date: own('date') && !past ? ticket.date : next.date,
+      time: own('time') ? ticket.time : next.time,
+      note: own('note') ? ticket.note : next.note,
+      ...(own('location')
+        ? undefined
+        : { location: next.location, locationEmoji: suggestEmoji(next.location, '📍'), locationUrl: '' }),
+    },
+  };
+}

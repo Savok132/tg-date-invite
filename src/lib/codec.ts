@@ -54,6 +54,9 @@ function base64UrlToBytes(str: string): Uint8Array {
   return bytes;
 }
 
+/** Чи поїде файл разом із посиланням: він має лежати на іншому сайті, а його адреса — бути короткою */
+export const fitsLink = (url: string): boolean => url.startsWith('https://') && url.length < 300;
+
 /** Поля зі значенням undefined у JSON не потрапляють, а порожній рядок означає «стерто навмисно» */
 export function toCompact(invite: InviteConfig): CompactInvite {
   const base = createDefaultInvite();
@@ -74,7 +77,7 @@ export function toCompact(invite: InviteConfig): CompactInvite {
     mp: media.preset,
     at: media.audioTheme,
     al: media.audioTitle || undefined,
-    mu: media.url?.startsWith('https://') && media.url.length < 300 ? media.url : undefined,
+    mu: media.url && fitsLink(media.url) ? media.url : undefined,
     st: invite.stages.map((stage) => [
       stage.title,
       stage.options.map((opt) => [opt.emoji, opt.label]),

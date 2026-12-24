@@ -27,6 +27,11 @@ const base = {
   ti: 'Прогулянку', dt: '2027-01-05', tm: '16:00', lo: 'Парк', le: '🌳', no: 'До зустрічі!',
 };
 const link = (c, extra = '') => `${pages.base}?d=${encodeCompact(c)}${extra}`;
+/** Посилання з вікна «Запрошення готове!» */
+const readyLink = async (p) => {
+  await p.tap('Копіювати посилання');
+  return new URL(await p.waitFor('window.__copied', 'скопійоване посилання'));
+};
 
 await step('телефон: від серця до відповіді без username', async () => {
   const p = await chrome.newPage(link(base, '#tgWebAppData=secret%3D1&tgWebAppVersion=8.0&tgWebAppPlatform=ios'), { mobile: true });
@@ -181,6 +186,9 @@ await step('конструктор без сервера: поля, публік
     await p.fill(`#f${n}`, v);
   };
   await setNth(0, 'Марта'); await setNth(1, 'Іван');
+  assert.doesNotMatch(await p.text(), /Кнопка відмови/);
+  await p.evaluate('document.querySelector(".more summary").click()');
+  await p.waitText('Кнопка відмови');
   await setNth(5, 'Авжеж'); await setNth(6, 'Не цього разу');
   assert.equal(await p.evaluate('document.querySelector("[role=switch]").getAttribute("aria-checked")'), 'true');
   await p.shot(path.join(shots, '6-constructor.png'));
@@ -190,23 +198,40 @@ await step('конструктор без сервера: поля, публік
   assert.ok(media.includes('Сайт працює без сервера'));
   assert.doesNotMatch(media, /Кружок|Записати|Обрати фото/);
   await p.shot(path.join(shots, '7-media.png'));
+  await p.tap('Картинка');
+  await p.fill('input[placeholder$="photo.jpg"]', 'http://photo.test/cat.jpg');
+  await p.waitText('Посилання має починатися з https://');
+  await p.fill('input[placeholder$="photo.jpg"]', 'https://photo.test/cat.jpg');
+  await p.waitText('За цим посиланням немає картинки');
+  assert.equal(await p.evaluate('!!document.querySelector(".iphone-screen .media-photo-img")'), false, 'замість зламаного фото — наліпка');
   await p.tap('.step-tab:nth-child(4)');
   await p.waitText('Твій username у Telegram');
   assert.doesNotMatch(await p.text(), /Chat ID/);
   await p.fill('input[placeholder="username"]', 'https://t.me/Ivan_Test');
   assert.equal(await p.evaluate('document.querySelector("input[placeholder=username]").value'), 'Ivan_Test');
+  await p.fill('input[placeholder="Наприклад: Парк Шевченка"]', 'Кафе');
+  await p.tap('Знайти на карті');
+  const mapUrl = (place) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place)}`;
+  assert.deepEqual(await p.evaluate('window.__opened'), [mapUrl('Кафе')]);
+  await p.fill('input[placeholder="Наприклад: Парк Шевченка"]', 'Чай & кава');
   await p.shot(path.join(shots, '8-ticket-step.png'));
   await p.tap('Створити запрошення й отримати посилання');
   await p.waitText('Запрошення готове!');
   await sleep(300);
   await p.shot(path.join(shots, '9-modal.png'));
-  const url = new URL(await p.evaluate('document.querySelector(".share-url").innerText'));
+  const url = await readyLink(p);
   assert.equal(url.origin + url.pathname, pages.base);
+  // Вбудований браузер, де Clipboard API закрито
+  await p.evaluate(`navigator.clipboard.writeText = () => Promise.reject(new Error('заборонено'));
+    document.execCommand = () => { window.__copied = document.activeElement.value; return true; }; window.__copied = ''`);
+  assert.equal((await readyLink(p)).href, url.href);
   const invite = await decodeInvitePayloadAsync(url.searchParams.get('d'));
   assert.equal(invite.recipientName, 'Марта');
   assert.equal(invite.questionYesLabel, 'Авжеж');
   assert.equal(invite.questionNoLabel, 'Не цього разу');
   assert.equal(invite.senderUsername, 'Ivan_Test');
+  assert.equal(invite.media.url, 'https://photo.test/cat.jpg');
+  assert.equal(invite.ticket.locationUrl, mapUrl('Чай & кава'), 'карта йде за новою назвою');
   await p.tap('Відкрити');
   await p.waitText('Для: Марта');
   await p.tap('.intro-heart-btn'); await p.tap('Так');
@@ -292,8 +317,7 @@ await step('конструктор: смайлик сам, панель, гот�
   assert.equal(await p.evaluate('document.querySelector(".place-row .emoji-btn").innerText'), '🐱');
   await p.tap('Створити запрошення й отримати посилання');
   await p.waitText('Запрошення готове!');
-  const url = new URL(await p.evaluate('document.querySelector(".share-url").innerText'));
-  const invite = await decodeInvitePayloadAsync(url.searchParams.get('d'));
+  const invite = await decodeInvitePayloadAsync((await readyLink(p)).searchParams.get('d'));
   assert.equal(invite.questionText, 'Сходимо разом у кіно? 🎬');
   assert.equal(invite.media.preset, '🦔');
   assert.deepEqual([invite.ticket.locationEmoji, invite.ticket.location], ['🐱', 'Котокафе']);
@@ -301,6 +325,77 @@ await step('конструктор: смайлик сам, панель, гот�
     [['Що будемо їсти?', 7], ['Що зробимо після?', 3], ['Що будемо дивитись?', 4], ['Що взяти?', 2]]);
   assert.deepEqual(p.logs, []);
   await p.close();
+});
+
+await step('чернетка переживає перезавантаження, «Повернути» вертає видалене', async () => {
+  const p = await chrome.newPage(pages.base, { mobile: true });
+  await p.waitText('Створи своє Telegram-запрошення');
+  const draft = () => p.evaluate(`JSON.parse(localStorage.getItem('tg_date_invite_draft_v1'))`);
+  const place = 'input[placeholder="Наприклад: Парк Шевченка"]';
+  await p.fill('.panel-card input', 'Марта');
+  await p.tap('Кіновечір');
+  assert.equal((await draft()).ticket.title, 'Кіновечір');
+  await p.tap('Повернути');
+  assert.deepEqual([(await draft()).ticket.title, (await draft()).recipientName], ['Побачення', 'Марта']);
+
+  await p.tap('.step-tab:nth-child(4)');
+  await p.fill(place, 'Котокафе');
+  await p.tap('.step-tab:nth-child(1)');
+  await p.tap('Кава й парк');
+  await p.evaluate('location.reload()');
+  await p.waitFor('window.performance.getEntriesByType("navigation")[0].type === "reload" && !!document.querySelector(".step-tab")', 'перезавантаження');
+  assert.equal(await p.evaluate('document.querySelector(".panel-card input").value'), 'Марта');
+  await p.tap('.step-tab:nth-child(4)');
+  assert.equal(await p.evaluate(`document.querySelector('${place}').value`), 'Котокафе', 'шаблон не чіпає своє місце');
+
+  await p.tap('.step-tab:nth-child(3)');
+  const before = (await draft()).stages;
+  await p.tap('[aria-label="Видалити варіант"]');
+  assert.equal((await draft()).stages[0].options.length, before[0].options.length - 1);
+  await p.tap('Повернути');
+  await p.tap('[aria-label="Видалити етап"]');
+  assert.equal((await draft()).stages.length, before.length - 1);
+  await p.shot(path.join(shots, '13-undo.png'));
+  await p.tap('Повернути');
+  assert.deepEqual((await draft()).stages, before);
+
+  await p.tap('.step-tab:nth-child(4)');
+  await p.tap('Створити запрошення й отримати посилання');
+  await p.waitText('Запрошення готове!');
+  await p.tap('.modal-close');
+  await p.evaluate(`document.querySelectorAll('.nav-pill')[1].click()`);
+  await p.tap('[aria-label="Видалити запрошення"]');
+  await p.waitText('Поки що немає запрошень');
+  await p.tap('Повернути');
+  await p.waitText('Копіювати посилання');
+
+  await p.evaluate(`document.querySelectorAll('.nav-pill')[0].click()`);
+  await p.tap('Почати спочатку');
+  assert.deepEqual([(await draft()).recipientName, (await draft()).ticket.title], ['', 'Побачення']);
+  await p.evaluate(`document.querySelectorAll('.nav-pill')[1].click()`);
+  await p.tap('Змінити копію');
+  assert.equal(await p.evaluate('document.querySelector(".panel-card input").value'), 'Марта');
+  await p.tap('Повернути');
+  assert.equal(await p.evaluate('document.querySelector(".panel-card input").value'), '');
+  assert.deepEqual(p.logs, []);
+  await p.close();
+});
+
+await step('?edit= з бота відкриває конструктор із готовим запрошенням', async () => {
+  const p = await chrome.newPage(`${pages.base}?u=ivan_test&edit=${encodeCompact(base)}`, { mobile: true });
+  await p.waitText('Відкрито копію для змін');
+  const recipient = () => p.evaluate('document.querySelector(".panel-card input").value');
+  assert.equal(await recipient(), 'Оля');
+  assert.equal(await p.evaluate('location.search'), '?u=ivan_test');
+  await p.fill('.panel-card input', 'Марта');
+  await p.evaluate('location.reload()');
+  await p.waitFor('window.performance.getEntriesByType("navigation")[0].type === "reload" && !!document.querySelector(".step-tab")', 'перезавантаження');
+  assert.equal(await recipient(), 'Марта', 'правки не губляться');
+  await p.close();
+
+  const broken = await chrome.newPage(`${pages.base}?edit=zAAAA`, { mobile: true });
+  await broken.waitText('Не вдалося відкрити запрошення');
+  await broken.close();
 });
 
 const tgStub = `window.__events = []; window.TelegramWebviewProxy = { postEvent: (t, d) => window.__events.push([t, d]) };`;
@@ -312,6 +407,7 @@ await step('конструктор із клавіатури бота: поси�
   assert.equal(await p.evaluate('document.querySelector("input[placeholder=username]").value'), 'ivan_test');
   await p.tap('Створити запрошення й отримати посилання');
   const sent = await p.waitFor('window.__events.find(([t]) => t === "web_app_data_send")');
+  assert.ok(await p.evaluate(`window.__events.some(([t, d]) => t === 'web_app_setup_swipe_behavior' && d.includes('false'))`), 'сайт не згортається свайпом');
   const { url } = JSON.parse(JSON.parse(sent[1]).data);
   const invite = await decodeInvitePayloadAsync(new URL(url).searchParams.get('d'));
   assert.equal(invite.senderUsername, 'ivan_test');
@@ -327,8 +423,7 @@ await step('конструктор із меню бота: даних у чат 
   await p.tap('Створити запрошення й отримати посилання');
   await p.waitText('Запрошення готове!');
   assert.equal(await p.evaluate('window.__events.some(([t]) => t === "web_app_data_send")'), false);
-  const url = new URL(await p.evaluate('document.querySelector(".share-url").innerText'));
-  assert.equal((await decodeInvitePayloadAsync(url.searchParams.get('d'))).senderUsername, 'ivan_menu');
+  assert.equal((await decodeInvitePayloadAsync((await readyLink(p)).searchParams.get('d'))).senderUsername, 'ivan_menu');
   await p.close();
 });
 
@@ -372,6 +467,7 @@ await step('вузькі екрани 320, 360, 390: усе влазить', asy
     await p.waitFor(`!!document.querySelector('.step-tab')`);
     for (let i = 1; i <= 4; i++) {
       await p.evaluate(`document.querySelector('.step-tab:nth-child(${i})').click()`);
+      await p.evaluate(`document.querySelectorAll('details').forEach((el) => { el.open = true; })`);
       await check(p, `крок ${i}`);
       if (i !== 2) continue;
       const tabs = await p.evaluate(`document.querySelectorAll('.seg-btn').length`);
@@ -390,8 +486,9 @@ await step('вузькі екрани 320, 360, 390: усе влазить', asy
     await p.waitFor('!document.querySelector("dialog")', 'панель закрилась');
     await p.tap('.step-tab:nth-child(4)');
     await p.tap('.panel-card .btn-primary');
-    await p.waitFor(`!!document.querySelector('.share-url')`, 'готове посилання');
-    await check(p, 'готове посилання');
+    await p.waitText('Запрошення готове!');
+    await check(p, 'запрошення готове');
+    await p.shot(path.join(shots, `ready-${width}.png`));
     await p.evaluate(`document.querySelector('.modal-close').click()`);
     await p.evaluate(`document.querySelectorAll('.nav-pill')[1].click()`);
     await check(p, '«Мої»');

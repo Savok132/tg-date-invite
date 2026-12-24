@@ -49,3 +49,21 @@ test('шаблон рахує дату від сьогодні й лишає і�
   const photo = { ...mine.media, type: 'image', url: 'https://example.com/a.jpg' };
   assert.deepEqual(applyTemplate({ ...mine, media: photo }, coffee).media, photo);
 });
+
+test('шаблон лишає дату, час, місце й записку, які людина змінила', () => {
+  const [dinner, coffee] = ['dinner', 'coffee'].map((id) => TEMPLATES.find((t) => t.id === id));
+  const fields = ({ ticket }) => [ticket.date, ticket.time, ticket.location, ticket.note];
+  const first = applyTemplate(createDefaultInvite(), dinner);
+  assert.deepEqual(fields(applyTemplate(first, coffee)), [futureDateIso(1), coffee.time, coffee.place, coffee.note]);
+
+  const place = { location: 'Котокафе', locationEmoji: '🐱', locationUrl: 'https://maps.example/x' };
+  const mine = { ...first, ticket: { ...first.ticket, date: futureDateIso(10), note: '', ...place } };
+  const next = applyTemplate(applyTemplate(mine, coffee), dinner);
+  assert.deepEqual(fields(next), [futureDateIso(10), dinner.time, 'Котокафе', '']);
+  assert.deepEqual([next.ticket.locationEmoji, next.ticket.locationUrl], ['🐱', 'https://maps.example/x']);
+
+  const old = { ...first, ticket: { ...first.ticket, date: futureDateIso(-1) } };
+  assert.equal(applyTemplate(old, coffee).ticket.date, futureDateIso(1));
+  const noDate = { ...first, ticket: { ...first.ticket, date: '' } };
+  assert.equal(applyTemplate(noDate, coffee).ticket.date, '');
+});

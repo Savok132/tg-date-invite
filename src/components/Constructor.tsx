@@ -14,6 +14,7 @@ import {
   ArrowUp,
   ArrowUpDown,
   Check,
+  ChevronDown,
   Copy,
   ExternalLink,
   Image as ImageIcon,
@@ -35,9 +36,10 @@ import type {
   ServerConfig,
   StageOption,
 } from '../types/invite';
+import { fitsLink } from '../lib/codec';
 import { futureDateIso } from '../lib/defaults';
 import { followText, isEmoji, suggestEmoji } from '../lib/emoji';
-import { formatDuration } from '../lib/id';
+import { formatDuration, mapSearchUrl } from '../lib/id';
 import {
   applyTemplate,
   findSet,
@@ -52,8 +54,8 @@ import {
   THEMES,
 } from '../lib/library';
 import { compressImageFile, pickSupportedMimeType } from '../lib/media';
-import { publishInvite, uploadMediaFile } from '../lib/api';
-import { buildTelegramShareUrl, getTgUser, openExternalUrl, sendDataToBot } from '../lib/telegram';
+import { freshDraft, publishInvite, uploadMediaFile } from '../lib/api';
+import { buildTelegramShareUrl, copyText, getTgUser, openExternalUrl, sendDataToBot } from '../lib/telegram';
 import { CatSticker, PawPrint } from './CatSticker';
 import { EmojiPicker, type PickerRequest } from './EmojiPicker';
 import { AudioSkinPreview } from './MediaDisplay';
@@ -65,7 +67,7 @@ interface ConstructorProps {
   serverConfig: ServerConfig;
   onPublished: () => void;
   onOpenViewer: (invite: InviteConfig) => void;
-  onToast: (msg: string) => void;
+  onToast: (msg: string, undo?: () => void) => void;
 }
 
 /** Стільки приймає worker/index.ts */
@@ -100,6 +102,8 @@ const PREVIEW_JUMPS: Array<{ id: ViewerStep; label: string }> = [
   { id: 'ticket', label: 'Квиток' },
 ];
 
+const insertAt = <T,>(list: T[], idx: number, item: T) => [...list.slice(0, idx), item, ...list.slice(idx)];
+
 export function Constructor({
   invite,
   onChange,
@@ -118,6 +122,8 @@ export function Constructor({
   const [sortingId, setSortingId] = useState('');
   /** Щойно доданий порожній рядок одразу отримує курсор */
   const [freshId, setFreshId] = useState('');
+  /** Посилання, за яким картинки не виявилося */
+  const [badPhoto, setBadPhoto] = useState('');
   // Файли й автоматичні відповіді можливі лише з сервером (worker/)
   const canUpload = serverConfig.persistent;
 
@@ -229,6 +235,12 @@ export function Constructor({
 
   const stopRecording = () => recorderRef.current?.stop();
 
+  /** Шаблон або чистий аркуш: міняє все одразу, тому «Повернути» теж вертає все */
+  const replaceInvite = (next: InviteConfig, msg: string) => {
+    onChange(next);
+    onToast(msg, () => onChange(invite));
+  };
+
   // Stage builder helpers
   const addStage = (stage: InviteStage) => {
     if (!stage.title) setFreshId(stage.id);
@@ -241,6 +253,10 @@ export function Constructor({
     update({ stages: next });
     if (next.length > 0) jumpPreview('stages', Math.min(idx, next.length - 1));
     else jumpPreview('question');
+    onToast('Етап видалено', () => {
+      onChange((cur) => ({ ...cur, stages: insertAt(cur.stages, idx, invite.stages[idx]) }));
+      jumpPreview('stages', idx);
+    });
   };
 
   const updateStage = (idx: number, patch: Partial<InviteStage>) =>
@@ -257,8 +273,20 @@ export function Constructor({
     updateStage(stageIdx, { options: [...invite.stages[stageIdx].options, option] });
   };
 
-  const removeOption = (stageIdx: number, optIdx: number) =>
-    updateStage(stageIdx, { options: invite.stages[stageIdx].options.filter((_, i) => i !== optIdx) });
+  const removeOption = (stageIdx: number, optIdx: number) => {
+    const { id, options } = invite.stages[stageIdx];
+    updateStage(stageIdx, { options: options.filter((_, i) => i !== optIdx) });
+    onToast('Варіант видалено', () =>
+      onChange((cur) => ({
+        ...cur,
+        stages: cur.stages.map((s) =>
+          s.id === id && s.options.length < MAX_OPTIONS
+            ? { ...s, options: insertAt(s.options, optIdx, options[optIdx]) }
+            : s,
+        ),
+      })),
+    );
+  };
 
   const moveOption = (stageIdx: number, optIdx: number, dir: -1 | 1) => {
     const options = [...invite.stages[stageIdx].options];
@@ -294,18 +322,23 @@ export function Constructor({
     }
   };
 
-  const copyText = async (text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      onToast('Посилання скопійовано!');
-    } catch {
-      onToast('Скопіюй посилання вручну');
-    }
+  const copyLink = async (url: string) =>
+    onToast((await copyText(url)) ? 'Посилання скопійовано!' : 'Не вдалося скопіювати');
+
+  /** Посилання лягає на квиток, а карта одразу відкривається: чи те місце знайшлося */
+  const findOnMap = () => {
+    const locationUrl = mapSearchUrl(invite.ticket.location);
+    updateTicket({ locationUrl });
+    openExternalUrl(locationUrl);
+    onToast('На квитку зʼявилася кнопка «Карта»');
   };
 
   const progressPct = ((studioStep + 1) / STUDIO_STEPS.length) * 100;
 
   const ownEmoji = isEmoji(invite.media.preset ?? '') ? invite.media.preset : '';
+  const photoUrl = invite.media.url ?? '';
+  /** Посилання, яке надсилають: у Telegram, якщо там є свій Mini App */
+  const readyUrl = publishedMeta ? publishedMeta.tgUrl || publishedMeta.shareUrl : '';
 
   const chip = (label: string, onClick: () => void) => (
     <button key={label} type="button" className="preset-chip" onClick={onClick}>
@@ -399,11 +432,16 @@ export function Constructor({
 
             <div className="preset-strip">
               {TEMPLATES.map((t) =>
-                chip(t.label, () => {
-                  onChange((cur) => applyTemplate(cur, t));
-                  onToast(`Застосовано шаблон «${t.label}»`);
-                }),
+                chip(t.label, () => replaceInvite(applyTemplate(invite, t), `Застосовано шаблон «${t.label}»`)),
               )}
+              <button
+                type="button"
+                className="preset-chip"
+                onClick={() => replaceInvite(freshDraft(), 'Чернетку очищено')}
+              >
+                <span>🔄</span>
+                <span>Почати спочатку</span>
+              </button>
             </div>
 
             <div className="form-grid">
@@ -428,17 +466,6 @@ export function Constructor({
                 </label>
               </div>
 
-              <label className="field">
-                <span className="field-label">Підказка під серцем на першому екрані</span>
-                <input
-                  className="input"
-                  value={invite.introHint}
-                  onChange={(e) => update({ introHint: e.target.value })}
-                />
-              </label>
-
-              {textField('Текст на картці з фото / голосовим', invite.cardPrompt, (cardPrompt) => update({ cardPrompt }))}
-
               <div className="field">
                 {textField('Головне питання', invite.questionText, (questionText) => update({ questionText }))}
                 <div className="preset-strip one-line">
@@ -459,28 +486,6 @@ export function Constructor({
                 </div>
               </div>
 
-              <div className="form-row-2">
-                {textField('Кнопка згоди', invite.questionYesLabel, (questionYesLabel) => update({ questionYesLabel }))}
-                {textField('Кнопка відмови', invite.questionNoLabel, (questionNoLabel) => update({ questionNoLabel }))}
-              </div>
-
-              <div className="toggle-row">
-                <div>
-                  <strong>Кнопка відмови, яку не можна натиснути</strong>
-                  <small>Тікає від курсора й пальця, а котики обіймаються сильніше</small>
-                </div>
-                <button
-                  type="button"
-                  className={`switch ${invite.dodgingNo ? 'on' : ''}`}
-                  role="switch"
-                  aria-checked={invite.dodgingNo}
-                  aria-label="Кнопка відмови тікає"
-                  onClick={() => update({ dodgingNo: !invite.dodgingNo })}
-                >
-                  <span className="switch-knob" />
-                </button>
-              </div>
-
               <div className="field">
                 <span className="field-label">Кольорова тема</span>
                 <div className="theme-grid">
@@ -499,6 +504,50 @@ export function Constructor({
                   ))}
                 </div>
               </div>
+
+              <details className="more">
+                <summary className="toggle-row">
+                  <span>
+                    <strong>Більше налаштувань</strong>
+                    <small>Написи на екранах і кнопках</small>
+                  </span>
+                  <ChevronDown size={20} />
+                </summary>
+                <div className="form-grid">
+                  <label className="field">
+                    <span className="field-label">Підказка під серцем на першому екрані</span>
+                    <input
+                      className="input"
+                      value={invite.introHint}
+                      onChange={(e) => update({ introHint: e.target.value })}
+                    />
+                  </label>
+
+                  {textField('Текст на картці з фото / голосовим', invite.cardPrompt, (cardPrompt) => update({ cardPrompt }))}
+
+                  <div className="form-row-2">
+                    {textField('Кнопка згоди', invite.questionYesLabel, (questionYesLabel) => update({ questionYesLabel }))}
+                    {textField('Кнопка відмови', invite.questionNoLabel, (questionNoLabel) => update({ questionNoLabel }))}
+                  </div>
+
+                  <div className="toggle-row">
+                    <div>
+                      <strong>Кнопка відмови, яку не можна натиснути</strong>
+                      <small>Тікає від курсора й пальця, а котики обіймаються сильніше</small>
+                    </div>
+                    <button
+                      type="button"
+                      className={`switch ${invite.dodgingNo ? 'on' : ''}`}
+                      role="switch"
+                      aria-checked={invite.dodgingNo}
+                      aria-label="Кнопка відмови тікає"
+                      onClick={() => update({ dodgingNo: !invite.dodgingNo })}
+                    >
+                      <span className="switch-knob" />
+                    </button>
+                  </div>
+                </div>
+              </details>
             </div>
           </div>
         )}
@@ -510,7 +559,7 @@ export function Constructor({
             <p className="panel-sub">
               {canUpload
                 ? 'Обери наліпку або додай своє фото, голосове чи відеокружок.'
-                : 'Обери наліпку з котиками або програвач із мелодією.'}
+                : 'Обери наліпку з котиками, своє фото за посиланням або програвач із мелодією.'}
             </p>
 
             <div className="segmented">
@@ -558,6 +607,29 @@ export function Constructor({
                     <span>Смайлик</span>
                   </button>
                 </div>
+
+                {!canUpload && (
+                  <div className="field">
+                    <label className="field">
+                      <span className="field-label">Або посилання на своє фото</span>
+                      <input
+                        className="input"
+                        inputMode="url"
+                        placeholder="https://…/photo.jpg"
+                        value={photoUrl}
+                        onChange={(e) => updateMedia({ url: e.target.value.trim() || undefined })}
+                      />
+                    </label>
+                    {photoUrl && <img src={photoUrl} alt="" hidden onError={() => setBadPhoto(photoUrl)} />}
+                    {photoUrl && (badPhoto === photoUrl || !fitsLink(photoUrl)) && (
+                      <div className="info-banner" role="alert">
+                        {fitsLink(photoUrl)
+                          ? 'За цим посиланням немає картинки. Потрібна адреса самого фото, а не сторінки з ним: вона часто закінчується на .jpg або .png.'
+                          : 'Посилання має починатися з https:// і бути коротшим за 300 знаків.'}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {canUpload && (
                   <div className="upload-zone">
@@ -684,10 +756,9 @@ export function Constructor({
               </div>
             )}
 
-            {!canUpload && (
+            {!canUpload && invite.media.type === 'voice' && (
               <div className="info-banner" style={{ marginTop: 14 }}>
-                Сайт працює без сервера, тому своє голосове чи відео додати не можна. Своє фото можна
-                додати в боті: на кроці 4 надішли йому пряме посилання на фото (<code>https://…</code>).
+                Сайт працює без сервера, тому своє голосове додати не можна: на картці заграє мелодія.
               </div>
             )}
 
@@ -943,21 +1014,36 @@ export function Constructor({
                       updateTicket({
                         location: value,
                         locationEmoji: followText(invite.ticket.locationEmoji, invite.ticket.location, value, '📍'),
+                        // Знайдене за старою назвою вело б не туди, а вставлене вручну лишаємо
+                        ...(invite.ticket.locationUrl === mapSearchUrl(invite.ticket.location) && {
+                          locationUrl: value.trim() && mapSearchUrl(value),
+                        }),
                       })
                     }
                   />
                 </label>
               </div>
 
-              <label className="field">
-                <span className="field-label">Посилання на карту (необовʼязково)</span>
-                <input
-                  className="input"
-                  placeholder="https://maps.google.com/..."
-                  value={invite.ticket.locationUrl || ''}
-                  onChange={(e) => updateTicket({ locationUrl: e.target.value })}
-                />
-              </label>
+              <div className="field">
+                <label className="field">
+                  <span className="field-label">Посилання на карту (необовʼязково)</span>
+                  <input
+                    className="input"
+                    inputMode="url"
+                    placeholder="https://maps.google.com/..."
+                    value={invite.ticket.locationUrl || ''}
+                    onChange={(e) => updateTicket({ locationUrl: e.target.value })}
+                  />
+                </label>
+                {invite.ticket.location.trim() && (
+                  <div className="preset-strip">
+                    <button type="button" className="preset-chip" onClick={findOnMap}>
+                      <span>🗺️</span>
+                      <span>Знайти на карті за назвою</span>
+                    </button>
+                  </div>
+                )}
+              </div>
 
               {textField('Мила записка внизу квитка', invite.ticket.note ?? '', (note) => updateTicket({ note }), {
                 multiline: true,
@@ -1101,61 +1187,41 @@ export function Constructor({
                 Запрошення готове!
               </h2>
               <p className="panel-sub" style={{ marginBottom: 0 }}>
-                Надішли це посилання в Telegram — воно відкриється прямо в Telegram Web і на телефоні.
+                Воно відкриється і в Telegram, і у звичайному браузері.
               </p>
             </div>
 
-            {publishedMeta.tgUrl && (
-              <>
-                <div className="field-label">Посилання для Telegram (Mini App)</div>
-                <div className="share-box">
-                  <span className="share-url">{publishedMeta.tgUrl}</span>
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    onClick={() => copyText(publishedMeta.tgUrl!)}
-                  >
-                    <Copy size={14} />
-                    Копіювати
-                  </button>
-                </div>
-              </>
-            )}
-
-            <div className="field-label" style={{ marginTop: 10 }}>
-              Звичайне посилання (для браузера)
-            </div>
-            <div className="share-box">
-              <span className="share-url">{publishedMeta.shareUrl}</span>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => copyText(publishedMeta.shareUrl)}
-              >
-                <Copy size={14} />
-                Копіювати
+            <button
+              type="button"
+              className="btn btn-primary btn-full"
+              onClick={() =>
+                openExternalUrl(buildTelegramShareUrl(readyUrl, 'Маю для тебе особливе запрошення 💌'))
+              }
+            >
+              <Send size={16} />
+              Надіслати в Telegram
+            </button>
+            <div className="viewer-btn-row" style={{ marginTop: 10 }}>
+              <button type="button" className="btn btn-secondary" onClick={() => copyLink(readyUrl)}>
+                <Copy size={16} />
+                Копіювати посилання
               </button>
-            </div>
-
-            <div className="viewer-btn-row" style={{ marginTop: 16 }}>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => {
-                  const target = publishedMeta.tgUrl || publishedMeta.shareUrl;
-                  openExternalUrl(
-                    buildTelegramShareUrl(target, 'Маю для тебе особливе запрошення 💌'),
-                  );
-                }}
-              >
-                <Send size={16} />
-                Надіслати в Telegram
-              </button>
+              {publishedMeta.tgUrl && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => copyLink(publishedMeta.shareUrl)}
+                >
+                  <Copy size={16} />
+                  Копіювати для браузера
+                </button>
+              )}
               <button
                 type="button"
                 className="btn btn-secondary"
                 onClick={() => onOpenViewer(publishedMeta.invite)}
               >
+                <ExternalLink size={16} />
                 Відкрити
               </button>
             </div>

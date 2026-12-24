@@ -1,23 +1,25 @@
 import { useEffect, useState } from 'react';
-import { Copy, ExternalLink, RefreshCw, Send, Trash2 } from 'lucide-react';
+import { Copy, ExternalLink, Pencil, RefreshCw, Send, Trash2 } from 'lucide-react';
 import type { InviteConfig, InviteResponse, SavedInviteMeta } from '../types/invite';
 import { deleteSavedInvite, fetchInviteResponses } from '../lib/api';
 import { formatTicketDate } from '../lib/id';
-import { buildTelegramShareUrl, openExternalUrl } from '../lib/telegram';
+import { buildTelegramShareUrl, copyText, openExternalUrl } from '../lib/telegram';
 import { CatSticker } from './CatSticker';
 
 interface MyInvitesProps {
   items: SavedInviteMeta[];
   onRefreshList: () => void;
   onOpenViewer: (invite: InviteConfig) => void;
+  onEdit: (invite: InviteConfig) => void;
   onCreateNew: () => void;
-  onToast: (msg: string) => void;
+  onToast: (msg: string, undo?: () => void) => void;
 }
 
 export function MyInvites({
   items,
   onRefreshList,
   onOpenViewer,
+  onEdit,
   onCreateNew,
   onToast,
 }: MyInvitesProps) {
@@ -42,14 +44,8 @@ export function MyInvites({
     if (items.length) void loadAllResponses();
   }, [items.length]);
 
-  const copy = async (url: string) => {
-    try {
-      await navigator.clipboard.writeText(url);
-      onToast('Посилання скопійовано!');
-    } catch {
-      onToast('Не вдалося скопіювати');
-    }
-  };
+  const copy = async (url: string) =>
+    onToast((await copyText(url)) ? 'Посилання скопійовано!' : 'Не вдалося скопіювати');
 
   return (
     <div className="my-layout">
@@ -116,10 +112,13 @@ export function MyInvites({
                     type="button"
                     className="icon-btn danger"
                     aria-label="Видалити запрошення"
-                    onClick={async () => {
-                      await deleteSavedInvite(item);
+                    onClick={() => {
+                      const restore = deleteSavedInvite(item);
                       onRefreshList();
-                      onToast('Видалено');
+                      onToast('Запрошення видалено', () => {
+                        restore();
+                        onRefreshList();
+                      });
                     }}
                   >
                     <Trash2 size={17} />
@@ -150,6 +149,10 @@ export function MyInvites({
                   >
                     <ExternalLink size={14} />
                     Переглянути
+                  </button>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => onEdit(item.invite)}>
+                    <Pencil size={14} />
+                    Змінити копію
                   </button>
                 </div>
 

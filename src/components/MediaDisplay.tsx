@@ -75,6 +75,7 @@ export function MediaDisplay({ media, compact = false }: MediaDisplayProps) {
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(media.durationSec || 12);
   const [muted, setMuted] = useState(false);
+  const [brokenUrl, setBrokenUrl] = useState('');
 
   useEffect(() => {
     return () => {
@@ -124,13 +125,21 @@ export function MediaDisplay({ media, compact = false }: MediaDisplayProps) {
   }, [media.type, media.url, isPlaying]);
 
   if (media.type === 'image') {
-    if (!media.url) return <PresetArtwork preset={media.preset || 'cats'} compact={compact} />;
+    // Фото з чужого сайту можуть прибрати: тоді показуємо наліпку, а не зламану картинку
+    if (!media.url || media.url === brokenUrl) {
+      return <PresetArtwork preset={media.preset || 'cats'} compact={compact} />;
+    }
     return (
       <div
         className="media-photo-ring"
         style={compact ? { width: 148, height: 148 } : undefined}
       >
-        <img src={media.url} alt="Фото запрошення" className="media-photo-img" />
+        <img
+          src={media.url}
+          alt="Фото запрошення"
+          className="media-photo-img"
+          onError={() => setBrokenUrl(media.url!)}
+        />
       </div>
     );
   }

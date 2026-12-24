@@ -17,6 +17,11 @@ export function formatDuration(seconds: number): string {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
+/** Пошук на карті за назвою місця або координатами «50.45,30.52» */
+export function mapSearchUrl(place: string): string {
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place.trim())}`;
+}
+
 /** 2027-01-16 → «субота, 16 січня» */
 export function formatTicketDate(isoDate: string): string {
   if (!isoDate) return 'Скоро';

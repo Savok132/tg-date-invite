@@ -10,10 +10,15 @@ import {
   fromCompact,
   toCompact,
 } from './codec';
+import { createDefaultInvite } from './defaults';
 import { makeId } from './id';
-import { getStartParam, getTgInitData, getTgUser } from './telegram';
+import { getSenderUsername, getStartParam, getTgInitData, getTgUser } from './telegram';
 
 const SAVED_KEY = 'tg_date_invite_saved_v1';
+const DRAFT_KEY = 'tg_date_invite_draft_v1';
+
+/** Скільки часу є, щоб натиснути «Повернути» */
+export const UNDO_MS = 6000;
 
 /** Збірка для GitHub Pages (`--base=./`) живе без сервера, тож до /api там не звертаємось */
 const HAS_API = import.meta.env.BASE_URL === '/';
@@ -116,6 +121,9 @@ export function getInviteRef(): string | null {
   );
 }
 
+/** Запрошення, яке людина попросила в бота змінити: ?edit=… */
+export const getEditRef = (): string | null => new URLSearchParams(window.location.search).get('edit');
+
 export async function loadInvite(ref: string): Promise<InviteConfig | null> {
   const inline = await decodeInvitePayloadAsync(ref);
   if (inline || !HAS_API) return inline;
@@ -164,19 +172,23 @@ export async function fetchInviteResponses(meta: SavedInviteMeta): Promise<Invit
   }
 }
 
-export async function deleteSavedInvite(meta: SavedInviteMeta): Promise<void> {
-  if (!meta.isStatic) {
-    try {
-      await fetch(
-        `/api/invites/${encodeURIComponent(meta.id)}?ownerToken=${encodeURIComponent(meta.ownerToken)}`,
-        { method: 'DELETE' },
-      );
-    } catch {
-      // ignore remote error
-    }
-  }
-  const next = getSavedInvites().filter((i) => i.id !== meta.id);
-  localStorage.setItem(SAVED_KEY, JSON.stringify(next));
+/** Прибирає запрошення зі списку й дає функцію «Повернути». Із сервера стирає, коли час на неї минув */
+export function deleteSavedInvite(meta: SavedInviteMeta): () => void {
+  const list = getSavedInvites();
+  const index = list.findIndex((i) => i.id === meta.id);
+  localStorage.setItem(SAVED_KEY, JSON.stringify(list.filter((i) => i.id !== meta.id)));
+  const timer = window.setTimeout(() => {
+    if (meta.isStatic) return;
+    void fetch(
+      `/api/invites/${encodeURIComponent(meta.id)}?ownerToken=${encodeURIComponent(meta.ownerToken)}`,
+      { method: 'DELETE' },
+    ).catch(() => {});
+  }, UNDO_MS);
+  return () => {
+    window.clearTimeout(timer);
+    const now = getSavedInvites();
+    localStorage.setItem(SAVED_KEY, JSON.stringify([...now.slice(0, index), meta, ...now.slice(index)]));
+  };
 }
 
 export function getSavedInvites(): SavedInviteMeta[] {
@@ -184,6 +196,40 @@ export function getSavedInvites(): SavedInviteMeta[] {
     return JSON.parse(localStorage.getItem(SAVED_KEY) || '[]') as SavedInviteMeta[];
   } catch {
     return [];
+  }
+}
+
+/** Нове запрошення від імені того, хто відкрив конструктор */
+export const freshDraft = (): InviteConfig => ({
+  ...createDefaultInvite(),
+  senderName: getTgUser()?.first_name ?? '',
+  senderUsername: getSenderUsername(),
+});
+
+/** Незакінчене запрошення з цього пристрою. Поля, яких у ньому ще не було, беремо з нового */
+export function loadDraft(): InviteConfig {
+  const fresh = freshDraft();
+  try {
+    const saved = JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null') as InviteConfig | null;
+    if (!saved || !Array.isArray(saved.stages)) return fresh;
+    return {
+      ...fresh,
+      ...saved,
+      // Відповідь має прийти тому, хто відкрив конструктор зараз
+      senderUsername: fresh.senderUsername || saved.senderUsername,
+      media: { ...fresh.media, ...saved.media },
+      ticket: { ...fresh.ticket, ...saved.ticket },
+    };
+  } catch {
+    return fresh;
+  }
+}
+
+export function saveDraft(invite: InviteConfig): void {
+  try {
+    localStorage.setItem(DRAFT_KEY, JSON.stringify(invite));
+  } catch {
+    // Сховище повне або вимкнене: конструктор працює й так
   }
 }
 
