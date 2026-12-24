@@ -698,11 +698,21 @@
   margin-bottom: 12px;
 }
 
+.stage-card .field + .field {
+  margin-top: 12px;
+}
+
 .place-row {
   display: grid;
   grid-template-columns: 46px minmax(0, 1fr);
   gap: 7px;
   align-items: end;
+}
+
+.date-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
 }
 
 .emoji-btn {
@@ -1067,6 +1077,7 @@
 
 .viewer-title {
   margin: 0;
+  text-wrap: balance;
   font-size: 1.38rem;
   font-weight: 900;
   line-height: 1.25;
@@ -1192,10 +1203,13 @@
   transition: all 0.18s ease;
 }
 
-.plan-option-btn:hover {
-  border-color: var(--accent);
-  background: #fff;
-  transform: translateY(-1px);
+/* Після дотику hover лишається, і знятий вибір виглядав би обраним */
+@media (hover: hover) {
+  .plan-option-btn:hover {
+    border-color: var(--accent);
+    background: #fff;
+    transform: translateY(-1px);
+  }
 }
 
 .plan-option-btn.selected {
@@ -1219,6 +1233,13 @@
   height: 34px;
   border-radius: 12px;
   font-size: 1.2rem;
+}
+
+/* Те, що людина пише сама, і кнопка під ним */
+.guest-field {
+  width: 100%;
+  display: grid;
+  gap: 10px;
 }
 
 .plan-emoji {
@@ -2103,6 +2124,12 @@
 
 /* Пальцем, а не мишею */
 @media (hover: none) {
+  /* Поле з дрібнішим шрифтом iPhone збільшує разом з усією сторінкою */
+  input.input,
+  .textarea {
+    font-size: 1rem;
+  }
+
   /* Довгі ідеї стовпчиком зайняли б пів екрана, тому їх гортають убік */
   .preset-strip.one-line {
     flex-wrap: nowrap;

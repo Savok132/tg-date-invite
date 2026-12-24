@@ -37,9 +37,9 @@ import type {
   StageOption,
 } from '../types/invite';
 import { fitsLink } from '../lib/codec';
-import { futureDateIso } from '../lib/defaults';
+import { futureDateIso, MAX_EXTRA_DATES } from '../lib/defaults';
 import { followText, isEmoji, suggestEmoji } from '../lib/emoji';
-import { formatDuration, mapSearchUrl } from '../lib/id';
+import { formatDuration, isIsoDate, mapSearchUrl } from '../lib/id';
 import {
   applyTemplate,
   findSet,
@@ -98,6 +98,7 @@ const PREVIEW_JUMPS: Array<{ id: ViewerStep; label: string }> = [
   { id: 'card', label: 'Картка' },
   { id: 'exit', label: 'Вихід' },
   { id: 'question', label: 'Питання' },
+  { id: 'other', label: 'Інший час' },
   { id: 'stages', label: 'План' },
   { id: 'ticket', label: 'Квиток' },
 ];
@@ -295,6 +296,20 @@ export function Constructor({
     updateStage(stageIdx, { options });
   };
 
+  const extraDates = invite.ticket.extraDates ?? [];
+
+  /** Превʼю одразу показує вибір дати, а без нього — знову квиток */
+  const setExtraDates = (dates: string[]) => {
+    updateTicket({ extraDates: dates });
+    jumpPreview(dates.length ? 'stages' : 'ticket');
+  };
+
+  /** Нова дата на вибір — наступний день після найпізнішої */
+  const addDate = () => {
+    const last = [invite.ticket.date, ...extraDates].filter(isIsoDate).sort().at(-1) ?? futureDateIso(2);
+    setExtraDates([...extraDates, new Date(Date.parse(last) + 86_400_000).toISOString().slice(0, 10)]);
+  };
+
   const handlePublish = async () => {
     setPublishing(true);
     try {
@@ -345,6 +360,33 @@ export function Constructor({
       <span>{suggestEmoji(label)}</span>
       <span>{label}</span>
     </button>
+  );
+
+  /** Дозвіл для людини, яка відповідає */
+  const toggleChip = (label: string, on: boolean, onToggle: (on: boolean) => void) => (
+    <button type="button" className="preset-chip" aria-pressed={on} onClick={() => onToggle(!on)}>
+      {on ? <Check size={15} /> : <X size={15} opacity={0.45} />}
+      <span>{label}</span>
+    </button>
+  );
+
+  const toggleRow = (title: string, hint: string, on: boolean, onToggle: (on: boolean) => void) => (
+    <div className="toggle-row">
+      <div>
+        <strong>{title}</strong>
+        <small>{hint}</small>
+      </div>
+      <button
+        type="button"
+        className={`switch ${on ? 'on' : ''}`}
+        role="switch"
+        aria-checked={on}
+        aria-label={title}
+        onClick={() => onToggle(!on)}
+      >
+        <span className="switch-knob" />
+      </button>
+    </div>
   );
 
   const emojiButton = (emoji: string, label: string, onPick: (emoji: string) => void) => (
@@ -530,22 +572,12 @@ export function Constructor({
                     {textField('Кнопка відмови', invite.questionNoLabel, (questionNoLabel) => update({ questionNoLabel }))}
                   </div>
 
-                  <div className="toggle-row">
-                    <div>
-                      <strong>Кнопка відмови, яку не можна натиснути</strong>
-                      <small>Тікає від курсора й пальця, а котики обіймаються сильніше</small>
-                    </div>
-                    <button
-                      type="button"
-                      className={`switch ${invite.dodgingNo ? 'on' : ''}`}
-                      role="switch"
-                      aria-checked={invite.dodgingNo}
-                      aria-label="Кнопка відмови тікає"
-                      onClick={() => update({ dodgingNo: !invite.dodgingNo })}
-                    >
-                      <span className="switch-knob" />
-                    </button>
-                  </div>
+                  {toggleRow(
+                    'Кнопка відмови, яку не можна натиснути',
+                    'Тікає від курсора й пальця, а котики обіймаються сильніше',
+                    invite.dodgingNo,
+                    (dodgingNo) => update({ dodgingNo }),
+                  )}
                 </div>
               </details>
             </div>
@@ -934,6 +966,14 @@ export function Constructor({
                       </div>
                     )}
                   </div>
+
+                  <div className="field">
+                    <span className="field-label">Людина може</span>
+                    <div className="preset-strip">
+                      {toggleChip('Обрати кілька', Boolean(stage.multiple), (multiple) => updateStage(sIdx, { multiple }))}
+                      {toggleChip('Вписати своє', Boolean(stage.own), (own) => updateStage(sIdx, { own }))}
+                    </div>
+                  </div>
                 </div>
               );
             })}
@@ -999,6 +1039,45 @@ export function Constructor({
                   />
                 </label>
               </div>
+
+              <div className="field">
+                {extraDates.length > 0 && <span className="field-label">Ще дати: людина спершу обере зручну</span>}
+                {extraDates.map((date, i) => (
+                  <div className="date-row" key={i}>
+                    <input
+                      type="date"
+                      className="input"
+                      min={futureDateIso(0)}
+                      aria-label={`Дата на вибір ${i + 2}`}
+                      value={date}
+                      onChange={(e) => setExtraDates(extraDates.map((d, n) => (n === i ? e.target.value : d)))}
+                    />
+                    <button
+                      type="button"
+                      className="icon-btn danger"
+                      aria-label="Прибрати дату"
+                      onClick={() => setExtraDates(extraDates.filter((_, n) => n !== i))}
+                    >
+                      <X size={17} />
+                    </button>
+                  </div>
+                ))}
+                {extraDates.length < MAX_EXTRA_DATES && (
+                  <div className="preset-strip">
+                    <button type="button" className="preset-chip" onClick={addDate}>
+                      <span>📅</span>
+                      <span>Ще дата на вибір</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {toggleRow(
+                'Можна запропонувати інший час',
+                'Замість мовчазної відмови людина напише, коли їй зручно',
+                Boolean(invite.ticket.otherDay),
+                (otherDay) => updateTicket({ otherDay }),
+              )}
 
               <div className="place-row">
                 {emojiButton(invite.ticket.locationEmoji || '📍', invite.ticket.location, (locationEmoji) =>
@@ -1151,12 +1230,12 @@ export function Constructor({
         </div>
 
         <div className="preview-jump-bar">
-          {PREVIEW_JUMPS.map((j) => (
+          {PREVIEW_JUMPS.filter(({ id }) => id !== 'other' || invite.ticket.otherDay).map((j) => (
             <button
               key={j.id}
               type="button"
               className={`jump-pill ${activePreviewStep === j.id ? 'active' : ''}`}
-              onClick={() => jumpPreview(j.id, j.id === 'stages' ? 0 : undefined)}
+              onClick={() => jumpPreview(j.id)}
             >
               {j.label}
             </button>

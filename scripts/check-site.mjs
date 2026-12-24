@@ -124,6 +124,95 @@ await step('компʼютер: username, миша, календар', async () 
   await p.close();
 });
 
+// Усе, що дозволяє нове запрошення: на першому етапі кілька відповідей і своя, на другому своя, дати на вибір.
+// Минулі дати сайт не пропонує, тож тут вони далекі
+const rich = {
+  ...base, u: 'ivan_test', dt: '2099-01-05', ds: ['2099-01-09', '2099-01-07'], od: 1,
+  st: [[...base.st[0], 3], [...base.st[1], 2]],
+};
+/** Текст відповіді з посилання t.me, яке відкрила остання кнопка */
+const lastReply = async (p) =>
+  new URL(await p.waitFor('window.__opened.at(-1)', 'посилання на чат')).searchParams.get('text');
+
+await step('кілька відповідей, свій варіант і вибір дати', async () => {
+  const p = await chrome.newPage(link(rich), { mobile: true });
+  await p.tap('.intro-heart-btn'); await p.tap('Так'); await p.tap('Звісно');
+  await p.waitText('Коли тобі зручно?');
+  const options = () => p.evaluate(`[...document.querySelectorAll('.plan-option-btn')].map((b) => b.children[1].innerText)`);
+  assert.deepEqual(await options(), ['понеділок, 5 січня', 'середа, 7 січня', 'пʼятниця, 9 січня']);
+  assert.match(await p.text(), /Етап 1 з 3/i);
+  await p.shot(path.join(shots, '14-date.png'));
+  await p.tap('пʼятниця, 9 січня');
+
+  await p.waitText('Можна обрати кілька');
+  assert.equal(await p.evaluate('document.querySelector(".guest-field button").disabled'), true, 'без вибору далі не можна');
+  await p.tap('Піца'); await p.tap('Суші');
+  await p.waitText('Далі · обрано 2');
+  await p.tap('Суші');
+  await p.fill('.guest-field input', 'Вареники');
+  await p.waitText('Далі · обрано 2');
+  await p.shot(path.join(shots, '15-several.png'));
+  await p.tap('Далі');
+
+  await p.waitText('Етап 3 з 3');
+  await sleep(450);
+  const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 };
+  await p.s('Input.dispatchKeyEvent', { type: 'keyDown', text: '\r', ...enter });
+  await p.fill('.guest-field input', 'Ковзанка');
+  await p.s('Input.dispatchKeyEvent', { type: 'keyDown', text: '\r', ...enter });
+  await p.waitText('Відповісти в Telegram');
+  await sleep(1500);
+  for (const t of ['пʼятниця, 9 січня', '16:00', '🍕 Піца', '🥟 Вареники', '⛸️ Ковзанка']) assert.ok((await p.text()).includes(t), t);
+  await p.shot(path.join(shots, '16-rich-ticket.png'));
+  await p.tap('Відповісти в Telegram');
+  assert.equal(await lastReply(p),
+    'Я кажу ТАК на «Прогулянку» (пʼятниця, 9 січня, 16:00)! 💖\nМій вибір: 🍕 Піца, 🥟 Вареники, ⛸️ Ковзанка');
+  await p.tap('Додати в календар'); await p.tap('Google Calendar');
+  assert.match(await p.waitFor('window.__opened[1]'), /dates=20990109T160000%2F20990109T180000/);
+
+  // Свій день замінює на квитку і дату, і час, а календаря для нього немає
+  await p.tap('Ще раз'); await p.tap('.intro-heart-btn'); await p.tap('Так'); await p.tap('Звісно');
+  await p.waitText('Коли тобі зручно?');
+  await sleep(450);
+  await p.fill('.guest-field input', 'у неділю о 15:00');
+  await p.tap('Далі'); await p.waitText('Етап 2 з 3'); await p.tap('Далі · обрано 2');
+  await p.waitText('Етап 3 з 3'); await sleep(450); await p.tap('Далі');
+  await p.waitText('у неділю о 15:00');
+  assert.doesNotMatch(await p.text(), /16:00|9 січня|календар/);
+  assert.deepEqual(p.logs, []);
+  await p.close();
+});
+
+await step('«Інший день або час» замість мовчазної відмови', async () => {
+  const p = await chrome.newPage(link(rich), { mobile: true });
+  await p.tap('.intro-heart-btn'); await p.tap('Так'); await p.waitText('Підемо гуляти?');
+  for (let i = 1; i <= 3; i++) {
+    assert.doesNotMatch(await p.text(), /Інший день/);
+    await sleep(300);
+    await p.tap('.dodge-no-btn');
+    await p.waitText(`Спроб натиснути «Подумаю»: ${i}`);
+  }
+  await sleep(300);
+  await p.shot(path.join(shots, '17-offer.png'));
+  await p.tap('Інший день або час');
+  await p.waitText('Коли тобі зручніше?');
+  await p.fill('.guest-field input', 'у неділю після 15:00');
+  await p.shot(path.join(shots, '18-other.png'));
+  await p.tap('Відповісти в Telegram');
+  assert.equal(await lastReply(p), 'Хочу на «Прогулянку», але краще в інший день або час: у неділю після 15:00 💌');
+  assert.deepEqual(p.logs, []);
+  await p.close();
+
+  // Спокійна кнопка веде туди одразу, а старе запрошення відповідає, як і раніше
+  for (const [c, screen] of [[rich, 'Коли тобі зручніше?'], [base, 'Почекай, ти справді хочеш піти?']]) {
+    const calm = await chrome.newPage(link({ ...c, dg: 0 }), { mobile: true });
+    await calm.tap('.intro-heart-btn'); await calm.tap('Так'); await calm.waitText('Підемо гуляти?');
+    await calm.tap('Подумаю');
+    await calm.waitText(screen);
+    await calm.close();
+  }
+});
+
 await step('вузький екран: кнопка-втікачка не вилазить за край', async () => {
   for (const width of [320, 360, 390]) {
     const p = await chrome.newPage(link({ ...base, nl: 'Не цього разу, дякую' }), { mobile: true, width, height: 640 });
@@ -307,6 +396,9 @@ await step('конструктор: смайлик сам, панель, гот�
   await p.tap('Фільм');
   assert.deepEqual(await rows(3), ['😂 Комедія', '💘 Романтика', '🐉 Фентезі', '🧸 Мультфільм']);
   assert.doesNotMatch(await chips(-1), /Фільм/);
+  await p.tap('Обрати кілька');
+  await p.waitFor(`document.querySelector('.iphone-screen .viewer-sub')?.innerText === 'Можна обрати кілька'`, 'дозвіл видно у превʼю');
+  await p.tap('Вписати своє');
   await p.tap('Свій етап');
   await p.s('Input.insertText', { text: 'Що взяти?' });
   await p.waitFor('document.querySelector(".iphone-screen .viewer-title").innerText === "Що взяти?"', 'назва одразу у превʼю');
@@ -315,6 +407,11 @@ await step('конструктор: смайлик сам, панель, гот�
   await p.tap('.step-tab:nth-child(4)');
   await p.fill('input[placeholder="Наприклад: Парк Шевченка"]', 'Котокафе');
   assert.equal(await p.evaluate('document.querySelector(".place-row .emoji-btn").innerText'), '🐱');
+  await p.tap('Ще дата на вибір'); await p.tap('Ще дата на вибір'); await p.tap('Ще дата на вибір');
+  await p.waitFor(`document.querySelector('.iphone-screen .viewer-title')?.innerText === 'Коли тобі зручно?'`, 'вибір дати у превʼю');
+  assert.doesNotMatch(await p.text(), /Ще дата на вибір/, 'разом чотири дати');
+  await p.tap('[aria-label="Прибрати дату"]');
+  await p.shot(path.join(shots, '19-dates.png'));
   await p.tap('Створити запрошення й отримати посилання');
   await p.waitText('Запрошення готове!');
   const invite = await decodeInvitePayloadAsync((await readyLink(p)).searchParams.get('d'));
@@ -323,6 +420,9 @@ await step('конструктор: смайлик сам, панель, гот�
   assert.deepEqual([invite.ticket.locationEmoji, invite.ticket.location], ['🐱', 'Котокафе']);
   assert.deepEqual(invite.stages.map((s) => [s.title, s.options.length]),
     [['Що будемо їсти?', 7], ['Що зробимо після?', 3], ['Що будемо дивитись?', 4], ['Що взяти?', 2]]);
+  assert.deepEqual(invite.stages.map((s) => [s.multiple, s.own]), [[false, true], [false, true], [true, false], [false, true]]);
+  const day = (n) => new Date(Date.parse(invite.ticket.date) + n * 86_400_000).toISOString().slice(0, 10);
+  assert.deepEqual([invite.ticket.extraDates, invite.ticket.otherDay], [[day(2), day(3)], true]);
   assert.deepEqual(p.logs, []);
   await p.close();
 });
@@ -452,8 +552,9 @@ const overflow = (width) => `(() => {
 await step('вузькі екрани 320, 360, 390: усе влазить', async () => {
   const long = {
     ...base, r: 'Олександра-Катерина', q: 'Підеш зі мною на романтичну вечерю?', th: 'rose', nl: 'Не цього разу, дякую',
-    st: [['Що будемо їсти цього чудового вечора?', [['🧀', 'Сирна тарілка'], ['🍓', 'Полуниця й солодощі'], ['🍿', 'Карамельний попкорн']]],
-      ['Чим займемось після вечері?', [['🚶', 'Вечірня прогулянка містом'], ['🎬', 'Кіно'], ['🍰', 'Десерт і кава'], ['🎲', 'Настолки'], ['🎳', 'Боулінг'], ['⛸️', 'Ковзанка'], ['🎤', 'Караоке'], ['🖼️', 'Виставка']]]],
+    dt: '2099-01-05', ds: ['2099-01-07', '2099-01-08', '2099-01-09'], od: 1,
+    st: [['Що будемо їсти цього чудового вечора?', [['🧀', 'Сирна тарілка'], ['🍓', 'Полуниця й солодощі'], ['🍿', 'Карамельний попкорн']], 3],
+      ['Чим займемось після вечері?', [['🚶', 'Вечірня прогулянка містом'], ['🎬', 'Кіно'], ['🍰', 'Десерт і кава'], ['🎲', 'Настолки'], ['🎳', 'Боулінг'], ['⛸️', 'Ковзанка'], ['🎤', 'Караоке'], ['🖼️', 'Виставка']], 2]],
     ti: 'Побачення за кавою', lo: 'Затишний ресторанчик на Подолі', le: '🕯️', lu: 'maps.example/x',
   };
   const found = [];
@@ -468,6 +569,7 @@ await step('вузькі екрани 320, 360, 390: усе влазить', asy
     for (let i = 1; i <= 4; i++) {
       await p.evaluate(`document.querySelector('.step-tab:nth-child(${i})').click()`);
       await p.evaluate(`document.querySelectorAll('details').forEach((el) => { el.open = true; })`);
+      if (i === 4) for (let n = 0; n < 3; n++) await p.tap('Ще дата на вибір');
       await check(p, `крок ${i}`);
       if (i !== 2) continue;
       const tabs = await p.evaluate(`document.querySelectorAll('.seg-btn').length`);
@@ -499,8 +601,17 @@ await step('вузькі екрани 320, 360, 390: усе влазить', asy
     await check(v, 'серце');
     await v.tap('.intro-heart-btn'); await v.waitText('Так'); await check(v, 'картка');
     await v.tap('Так'); await v.waitText('романтичну'); await check(v, 'питання');
-    await v.tap('Звісно'); await v.waitText('чудового'); await check(v, 'етап');
-    await v.tap('Полуниця'); await v.waitText('Чим займемось'); await check(v, 'етап із 8 варіантів');
+    for (let i = 0; i < 3; i++) { await v.tap('.dodge-no-btn'); await sleep(300); }
+    await check(v, 'питання з іншим часом');
+    await v.tap('Інший день або час'); await v.waitText('Хочу, але краще'); await check(v, 'інший час');
+    await v.shot(path.join(shots, `other-${width}.png`));
+    await v.tap('Назад');
+    await v.tap('Звісно'); await v.waitText('Коли тобі зручно?'); await check(v, 'вибір дати');
+    await v.shot(path.join(shots, `date-${width}.png`));
+    await v.tap('пʼятниця'); await v.waitText('чудового');
+    await v.tap('Полуниця'); await v.fill('.guest-field input', 'Щось дуже довге, що людина вписала сама'); await check(v, 'етап');
+    await v.shot(path.join(shots, `several-${width}.png`));
+    await v.tap('Далі'); await v.waitText('Чим займемось'); await check(v, 'етап із 8 варіантів');
     await v.shot(path.join(shots, `dense-${width}.png`));
     await v.tap('Кіно'); await v.waitFor(`!!document.querySelector('.ticket-actions')`, 'квиток'); await sleep(1500);
     await check(v, 'квиток');

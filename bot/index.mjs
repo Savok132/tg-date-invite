@@ -2,8 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import zlib from 'node:zlib';
-import { toCompact } from '../src/lib/codec.ts';
-import { createDefaultInvite, futureDateIso } from '../src/lib/defaults.ts';
+import { OWN, toCompact } from '../src/lib/codec.ts';
+import { createNewInvite, futureDateIso } from '../src/lib/defaults.ts';
 import { suggestEmoji } from '../src/lib/emoji.ts';
 import { formatTicketDate, mapSearchUrl } from '../src/lib/id.ts';
 import { applyTemplate, MAX_OPTIONS, STAGE_SETS, START_OPTIONS, TEMPLATES, THEMES } from '../src/lib/library.ts';
@@ -27,7 +27,7 @@ const INVITE_TEXT = 'Маю для тебе особливе запрошенн�
 
 /** Підпис, питання, колір і картинка — ті самі, що й на сайті. Решту людина називає сама */
 function newDraft(user, template) {
-  const invite = { ...createDefaultInvite(), senderName: user?.first_name ?? '', senderUsername: user?.username };
+  const invite = { ...createNewInvite(), senderName: user?.first_name ?? '', senderUsername: user?.username };
   const draft = toCompact(template ? applyTemplate(invite, template) : { ...invite, stages: [] });
   // Місце з шаблону лише підказуємо кнопкою: саме воно в запрошення не потрапить
   return { ...draft, dt: undefined, tm: undefined, ...(template ? {} : { lo: undefined, le: undefined }) };
@@ -37,6 +37,7 @@ function newDraft(user, template) {
 const stageFrom = ({ title, options }) => [
   title,
   options.slice(0, START_OPTIONS).map((label) => [suggestEmoji(label), label]),
+  OWN,
 ];
 
 export function encodeCompact(compact) {
@@ -503,7 +504,7 @@ function applyAnswer(session, msg) {
       const options = parseCustomOptions(text);
       if (!options.length) return 'Напиши хоча б один варіант або натисни кнопку.';
       const { title } = OWN_SETS.find((set) => !inPlan(draft, set)) ?? OWN_SETS.at(-1);
-      draft.st = [...draft.st.filter(([name]) => name !== title), [title, options]];
+      draft.st = [...draft.st.filter(([name]) => name !== title), [title, options, OWN]];
       return null;
     }
   }

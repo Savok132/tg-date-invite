@@ -22,6 +22,8 @@ export function mapSearchUrl(place: string): string {
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place.trim())}`;
 }
 
+export const isIsoDate = (value: string): boolean => /^\d{4}-\d{2}-\d{2}$/.test(value);
+
 /** 2027-01-16 → «субота, 16 січня» */
 export function formatTicketDate(isoDate: string): string {
   if (!isoDate) return 'Скоро';

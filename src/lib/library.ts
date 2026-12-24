@@ -298,6 +298,7 @@ export const newStage = (title: string, options: string[]): InviteStage => ({
   id: makeId('st', 6),
   title,
   options: options.map(newOption),
+  own: true,
 });
 
 /** Набір, до якого належить етап: за заголовком, а якщо його змінили — за спільними варіантами */

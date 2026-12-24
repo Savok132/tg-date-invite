@@ -12,6 +12,10 @@ export interface InviteStage {
   id: string;
   title: string;
   options: StageOption[];
+  /** Можна обрати кілька варіантів */
+  multiple?: boolean;
+  /** Можна вписати свій варіант */
+  own?: boolean;
 }
 
 export interface InviteMedia {
@@ -32,6 +36,10 @@ export interface TicketInfo {
   header: string;
   title: string;
   date: string; // YYYY-MM-DD
+  /** Ще дати на вибір */
+  extraDates?: string[];
+  /** Можна запропонувати інший день або час */
+  otherDay?: boolean;
   time: string; // HH:MM
   location: string;
   locationEmoji: string;

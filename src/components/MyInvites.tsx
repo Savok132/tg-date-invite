@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Copy, ExternalLink, Pencil, RefreshCw, Send, Trash2 } from 'lucide-react';
 import type { InviteConfig, InviteResponse, SavedInviteMeta } from '../types/invite';
+import { choiceText } from '../lib/answer';
 import { deleteSavedInvite, fetchInviteResponses } from '../lib/api';
 import { formatTicketDate } from '../lib/id';
 import { buildTelegramShareUrl, copyText, openExternalUrl } from '../lib/telegram';
@@ -161,8 +162,8 @@ export function MyInvites({
                     {list.map((r, i) => (
                       <div className="resp-card" key={r.id || i}>
                         <div style={{ fontWeight: 900, marginBottom: 4 }}>
-                          ✅{' '}
-                          {r.responderName || 'Відповідь'}: «ТАК»!
+                          {r.accepted ? '✅' : '🕒'} {r.responderName || 'Відповідь'}:{' '}
+                          {r.accepted ? '«ТАК»!' : '«Хочу, але краще в інший час»'}
                           {r.dodgeCount > 0 && (
                             <span style={{ color: 'var(--accent-strong)', marginLeft: 8, fontSize: '0.8rem' }}>
                               (кнопка тікала {r.dodgeCount}×)
@@ -172,8 +173,8 @@ export function MyInvites({
                         {r.choices.length > 0 && (
                           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
                             {r.choices.map((c) => (
-                              <span key={c.stageId} className="ticket-choice-pill">
-                                {c.emoji} {c.label}
+                              <span key={`${c.stageId}-${c.optionId}`} className="ticket-choice-pill">
+                                {choiceText(c)}
                               </span>
                             ))}
                           </div>

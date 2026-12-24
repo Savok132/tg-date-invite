@@ -1,6 +1,11 @@
 import type { AudioTheme, InviteConfig, InviteTheme, MediaType } from '../types/invite';
 // Розширення .ts потрібне, щоб bot/index.test.mjs читав цей файл напряму, без збірки
-import { createDefaultInvite } from './defaults.ts';
+import { createDefaultInvite, MAX_EXTRA_DATES } from './defaults.ts';
+import { isIsoDate } from './id.ts';
+
+/** Дозволи етапу: третім у ньому їде їхня сума */
+export const SEVERAL = 1;
+export const OWN = 2;
 
 /**
  * Компактне представлення запрошення для коротких `?d=` / `#data=` / `startapp=` посилань.
@@ -24,10 +29,12 @@ export interface CompactInvite {
   at?: AudioTheme;
   al?: string; // audioTitle
   mu?: string; // external https media url (optional)
-  st?: Array<[string, Array<[string, string]>]>; // [stageTitle, [[emoji, label], ...]]
+  st?: Array<[string, Array<[string, string]>, number?]>; // [stageTitle, [[emoji, label], ...], дозволи]
   hd?: string; // ticket header, якщо змінений
   ti?: string; // ticket title
   dt?: string; // YYYY-MM-DD
+  ds?: string[]; // extraDates, якщо є
+  od?: 1; // otherDay, якщо дозволено
   tm?: string; // HH:MM
   lo?: string; // location
   le?: string; // locationEmoji
@@ -78,13 +85,16 @@ export function toCompact(invite: InviteConfig): CompactInvite {
     at: media.audioTheme,
     al: media.audioTitle || undefined,
     mu: media.url && fitsLink(media.url) ? media.url : undefined,
-    st: invite.stages.map((stage) => [
-      stage.title,
-      stage.options.map((opt) => [opt.emoji, opt.label]),
-    ]),
+    st: invite.stages.map(({ title, options, multiple, own }) => {
+      const allowed = (multiple ? SEVERAL : 0) + (own ? OWN : 0);
+      const items = options.map((opt): [string, string] => [opt.emoji, opt.label]);
+      return allowed ? [title, items, allowed] : [title, items];
+    }),
     hd: changed(ticket.header, base.ticket.header),
     ti: ticket.title,
     dt: ticket.date,
+    ds: ticket.extraDates?.length ? ticket.extraDates : undefined,
+    od: ticket.otherDay ? 1 : undefined,
     tm: ticket.time,
     lo: ticket.location,
     le: ticket.locationEmoji,
@@ -117,7 +127,7 @@ export function fromCompact(c: CompactInvite): InviteConfig {
       url: c.mu || undefined,
     },
     stages: Array.isArray(c.st)
-      ? c.st.map(([title, options], sIdx) => ({
+      ? c.st.map(([title, options, allowed = 0], sIdx) => ({
           id: `st_${sIdx}`,
           title: title || `Етап ${sIdx + 1}`,
           options: Array.isArray(options)
@@ -127,12 +137,16 @@ export function fromCompact(c: CompactInvite): InviteConfig {
                 label: label || 'Варіант',
               }))
             : [],
+          multiple: Boolean(allowed & SEVERAL),
+          own: Boolean(allowed & OWN),
         }))
       : base.stages,
     ticket: {
       header: c.hd ?? base.ticket.header,
       title: c.ti ?? base.ticket.title,
       date: c.dt ?? base.ticket.date,
+      extraDates: Array.isArray(c.ds) ? c.ds.map(String).filter(isIsoDate).slice(0, MAX_EXTRA_DATES) : [],
+      otherDay: Boolean(c.od),
       time: c.tm ?? base.ticket.time,
       location: c.lo ?? base.ticket.location,
       locationEmoji: c.le ?? base.ticket.locationEmoji,

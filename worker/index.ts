@@ -8,6 +8,8 @@ import {
 
 const MAX_MEDIA_BYTES = 18 * 1024 * 1024;
 const MAX_JSON_BYTES = 512 * 1024;
+/** Етапів буває з десяток, і на кожному можна обрати кілька варіантів */
+const MAX_CHOICES = 60;
 
 function jsonResponse(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -40,6 +42,11 @@ function randomToken(len = 24): string {
 
 function safeId(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+}
+
+/** Текст ззовні: інший тип стає порожнім рядком, а задовгий обрізається */
+function safeText(raw: unknown, max: number): string {
+  return typeof raw === 'string' ? raw.trim().slice(0, max) : '';
 }
 
 function isValidChatId(val: unknown): val is string {
@@ -201,7 +208,16 @@ export default {
         const body = JSON.parse(raw) as Partial<StoredResponse> & { initData?: string };
 
         const verifiedUser = await verifyTelegramInitData(body.initData, env.TELEGRAM_BOT_TOKEN);
-        const choices = Array.isArray(body.choices) ? body.choices.filter(Boolean).slice(0, 12) : [];
+        const choices = (Array.isArray(body.choices) ? body.choices : [])
+          .slice(0, MAX_CHOICES)
+          .map((c) => ({
+            stageId: safeText(c?.stageId, 40),
+            stageTitle: safeText(c?.stageTitle, 100),
+            optionId: safeText(c?.optionId, 40),
+            emoji: safeText(c?.emoji, 20),
+            label: safeText(c?.label, 100),
+          }))
+          .filter((c) => c.label);
 
         const entry: StoredResponse = {
           id: randomSlug(10),
@@ -216,7 +232,7 @@ export default {
           responderTelegramId: verifiedUser?.id,
           choices,
           dodgeCount: typeof body.dodgeCount === 'number' ? Math.max(0, Math.min(999, Math.round(body.dodgeCount))) : 0,
-          note: typeof body.note === 'string' ? body.note.slice(0, 400) : undefined,
+          note: safeText(body.note, 400) || undefined,
           receivedAt: new Date().toISOString(),
         };
 
@@ -231,16 +247,28 @@ export default {
             ? `${escapeHtml(whoBase)} (@${escapeHtml(entry.responderUsername)})`
             : escapeHtml(whoBase);
           const { date, time } = record.invite.ticket ?? {};
-          const when = [String(date ?? '').split('-').reverse().join('.'), time].filter(Boolean).join(', ');
-          const choicesHtml = choices
-            .map((c) => `• ${escapeHtml(c.stageTitle)}: ${escapeHtml(c.emoji)} <b>${escapeHtml(c.label)}</b>`)
-            .join('\n');
+          // Дату з кількох людина обирає окремим етапом: «date» і «own» — id з src/lib/answer.ts
+          const day = choices.find((c) => c.stageId === 'date');
+          const when =
+            day?.optionId === 'own'
+              ? day.label
+              : [String(day?.optionId || date || '').split('-').reverse().join('.'), time].filter(Boolean).join(', ');
+          const plan = new Map<string, string[]>();
+          for (const c of choices) {
+            if (c === day) continue;
+            const line = `${escapeHtml(c.emoji)} <b>${escapeHtml(c.label)}</b>`.trim();
+            plan.set(c.stageTitle, [...(plan.get(c.stageTitle) ?? []), line]);
+          }
+          const lines = [...plan].map(([title, items]) => `• ${escapeHtml(title)}: ${items.join(', ')}`);
+          // У повідомлення Telegram влазить 4096 символів, а повна відповідь лишається на сервері
+          while (lines.join('\n').length > 3000) lines.splice(-2, 2, '…');
+          const choicesHtml = lines.join('\n');
 
           const msg = [
             `💌 <b>Нова відповідь на запрошення!</b>`,
             `Від: <b>${who}</b>`,
             `Подія: ${escapeHtml(record.invite.ticket?.title || record.invite.title || 'Побачення')}`,
-            when ? `Коли: ${escapeHtml(when)}` : '',
+            entry.accepted ? when && `Коли: ${escapeHtml(when)}` : '🕒 <b>Хоче, але краще в інший день або час</b>',
             entry.dodgeCount > 0
               ? `Спроб натиснути «${escapeHtml(record.invite.questionNoLabel || 'Подумаю')}»: <b>${entry.dodgeCount}</b> 😉`
               : '',

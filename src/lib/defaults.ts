@@ -9,6 +9,10 @@ export function futureDateIso(daysAhead: number): string {
   return `${y}-${m}-${day}`;
 }
 
+/** Скільки дат на вибір можна додати до основної */
+export const MAX_EXTRA_DATES = 3;
+
+/** Те, чого немає в посиланні. Змінювати не можна: зміняться й уже надіслані запрошення */
 export function createDefaultInvite(): InviteConfig {
   return {
     title: 'Побачення',
@@ -63,6 +67,16 @@ export function createDefaultInvite(): InviteConfig {
       note: 'Візьми із собою гарний настрій — решту я беру на себе!',
     },
     theme: 'rose',
+  };
+}
+
+/** Нове запрошення: одразу дозволяє свою відповідь і свій час */
+export function createNewInvite(): InviteConfig {
+  const invite = createDefaultInvite();
+  return {
+    ...invite,
+    stages: invite.stages.map((stage) => ({ ...stage, own: true })),
+    ticket: { ...invite.ticket, otherDay: true },
   };
 }
 

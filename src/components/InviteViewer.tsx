@@ -11,9 +11,22 @@ import {
   Send,
   Sparkles,
 } from 'lucide-react';
-import type { InviteConfig, StageChoice } from '../types/invite';
+import type { InviteConfig, StageChoice, StageOption } from '../types/invite';
+import {
+  choiceText,
+  chosenTicket,
+  DATE_STAGE,
+  guestStages,
+  otherDayText,
+  OWN_OPTION,
+  pickedIn,
+  pickOption,
+  replyText,
+  writeOwn,
+  type Choices,
+} from '../lib/answer';
 import { DODGE_PHRASES } from '../lib/defaults';
-import { formatTicketDate } from '../lib/id';
+import { isIsoDate } from '../lib/id';
 import { downloadIcsFile, getGoogleCalendarUrl } from '../lib/calendar';
 import {
   buildTelegramShareUrl,
@@ -30,10 +43,11 @@ import { CatSticker, PawPrint } from './CatSticker';
 import { HeartBurst, type BurstEvent } from './HeartBurst';
 import { MediaDisplay } from './MediaDisplay';
 
-export type ViewerStep = 'intro' | 'card' | 'exit' | 'question' | 'stages' | 'ticket';
+export type ViewerStep = 'intro' | 'card' | 'exit' | 'question' | 'other' | 'stages' | 'ticket';
 
 export interface ViewerJumpTarget {
   step: ViewerStep;
+  /** Номер серед етапів запрошення. Без нього — перший екран плану, а це може бути й вибір дати */
   stageIndex?: number;
   seq: number;
 }
@@ -50,6 +64,9 @@ interface InviteViewerProps {
 
 /** Стільки після появи екрана дотик ще може бути другою половиною подвійного */
 const DOUBLE_TAP_MS = 350;
+
+/** Після стількох спроб кнопка відмови більше не тікає, а пропонує інший час */
+const DODGES_BEFORE_OFFER = 3;
 
 const BARCODE_WIDTHS = [3, 1, 2, 4, 1, 2, 1, 3, 2, 1, 4, 1, 2, 3, 1, 2, 2, 4, 1, 3, 1, 2, 1, 3, 2];
 
@@ -72,8 +89,8 @@ export function InviteViewer({
   onBackToCreator,
 }: InviteViewerProps) {
   const [step, setStep] = useState<ViewerStep>(jumpTarget?.step || 'intro');
-  const [stageIndex, setStageIndex] = useState(jumpTarget?.stageIndex ?? 0);
-  const [choices, setChoices] = useState<Record<string, StageChoice>>({});
+  const [stageIndex, setStageIndex] = useState(0);
+  const [choices, setChoices] = useState<Choices>({});
   const [dodgeCount, setDodgeCount] = useState(0);
   const [dodgePos, setDodgePos] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [hoveringYes, setHoveringYes] = useState(false);
@@ -82,6 +99,7 @@ export function InviteViewer({
   const [printKey, setPrintKey] = useState(0);
   const [responseStatus, setResponseStatus] = useState<'idle' | 'sending' | 'sent' | 'notified' | 'manual'>('idle');
   const [guestNote, setGuestNote] = useState('');
+  const [otherDay, setOtherDay] = useState('');
   const sentOnceRef = useRef(false);
   const advanceTimerRef = useRef<number | undefined>(undefined);
   const lastJumpSeqRef = useRef<number>(-1);
@@ -92,6 +110,10 @@ export function InviteViewer({
   // Двокрапка, як на подарунковій бірці: імʼя вписують і як «Оля», і як «Олі»
   const forWhom = recipient && `Для: ${recipient}`;
 
+  const stages = guestStages(invite);
+  const currentStage = stages[Math.min(stageIndex, stages.length - 1)];
+  const picked = choices[currentStage?.id] ?? [];
+
   const goStep = (next: ViewerStep) => {
     setStep(next);
     onStepChange?.(next);
@@ -101,7 +123,10 @@ export function InviteViewer({
     if (!jumpTarget || jumpTarget.seq === lastJumpSeqRef.current) return;
     lastJumpSeqRef.current = jumpTarget.seq;
     setStep(jumpTarget.step);
-    if (typeof jumpTarget.stageIndex === 'number') setStageIndex(jumpTarget.stageIndex);
+    if (jumpTarget.step === 'stages') {
+      const dateStages = stages.length - invite.stages.length;
+      setStageIndex(jumpTarget.stageIndex === undefined ? 0 : dateStages + jumpTarget.stageIndex);
+    }
     if (jumpTarget.step === 'ticket') setPrintKey((k) => k + 1);
   }, [jumpTarget]);
 
@@ -118,8 +143,12 @@ export function InviteViewer({
     });
   };
 
+  const noLabel = invite.questionNoLabel || 'Подумаю';
+  const offersOtherDay = invite.ticket.otherDay && dodgeCount >= DODGES_BEFORE_OFFER;
+  const dodging = invite.dodgingNo && !offersOtherDay;
+
   const triggerDodge = () => {
-    if (!invite.dodgingNo) return;
+    if (!dodging) return;
     hapticImpact('light');
     const next = dodgeCount + 1;
     setDodgeCount(next);
@@ -128,52 +157,51 @@ export function InviteViewer({
     setDodgePos({ x: Math.round(slot.x * scale), y: slot.y });
   };
 
-  const inStageOrder = (map: Record<string, StageChoice>) =>
-    invite.stages.map((s) => map[s.id]).filter(Boolean);
-
   /** Повертає true, якщо відповідь дійшла до сервера */
-  const sendResponse = async (finalChoices: StageChoice[]) => {
+  const sendResponse = async (accepted: boolean, finalChoices: StageChoice[], note: string) => {
     if (previewMode || !invite.id) return false;
     setResponseStatus('sending');
     const status = await submitInviteResponse(invite.id, {
-      accepted: true,
+      accepted,
       choices: finalChoices,
       dodgeCount,
-      note: guestNote.trim() || undefined,
+      note: note.trim() || undefined,
     });
     setResponseStatus(status);
     return status !== 'manual';
   };
 
-  const goTicket = (finalChoicesMap: Record<string, StageChoice>) => {
+  const goTicket = (finalChoices: Choices) => {
     goStep('ticket');
     setPrintKey((k) => k + 1);
     hapticSuccess();
     if (sentOnceRef.current) return;
     sentOnceRef.current = true;
-    void sendResponse(inStageOrder(finalChoicesMap));
+    void sendResponse(true, pickedIn(stages, finalChoices), guestNote);
   };
 
-  const handleStageSelect = (stageId: string, stageTitle: string, optionId: string, emoji: string, label: string) => {
-    // Запізнілий другий дотик вибрав би за людину відповідь уже на наступному етапі
-    if (Date.now() - shownAtRef.current < DOUBLE_TAP_MS) return;
-    hapticSelection();
-    const updated = {
-      ...choices,
-      [stageId]: { stageId, stageTitle, optionId, emoji, label },
-    };
-    setChoices(updated);
+  // Запізнілий другий дотик обрав би за людину відповідь уже на наступному етапі
+  const isLateTap = () => Date.now() - shownAtRef.current < DOUBLE_TAP_MS;
 
+  const nextStage = (finalChoices: Choices) => {
+    window.clearTimeout(advanceTimerRef.current);
+    if (stageIndex < stages.length - 1) {
+      setStageIndex(stageIndex + 1);
+    } else {
+      triggerBurst();
+      goTicket(finalChoices);
+    }
+  };
+
+  const handleOption = (option: StageOption) => {
+    if (isLateTap()) return;
+    hapticSelection();
+    const updated = { ...choices, [currentStage.id]: pickOption(currentStage, picked, option) };
+    setChoices(updated);
+    if (currentStage.multiple) return;
     // Один таймер на всі натискання: подвійний тап інакше перескакував би через етап
     window.clearTimeout(advanceTimerRef.current);
-    advanceTimerRef.current = window.setTimeout(() => {
-      if (stageIndex < invite.stages.length - 1) {
-        setStageIndex(stageIndex + 1);
-      } else {
-        triggerBurst();
-        goTicket(updated);
-      }
-    }, 260);
+    advanceTimerRef.current = window.setTimeout(() => nextStage(updated), 260);
   };
 
   const handleRestart = () => {
@@ -186,44 +214,36 @@ export function InviteViewer({
     setResponseStatus('idle');
   };
 
-  const orderedChoices = inStageOrder(choices);
-  const noLabel = invite.questionNoLabel || 'Подумаю';
-  const { ticket } = invite;
-  const hasDate = /^\d{4}-\d{2}-\d{2}$/.test(ticket.date);
+  const plan = pickedIn(invite.stages, choices);
+  const ticket = chosenTicket(invite.ticket, choices);
 
   // Без сервера відповідь їде лише повідомленням, яке людина надсилає сама
   const needsReply = !invite.id || responseStatus === 'manual';
   const replyLabel = invite.senderUsername ? 'Відповісти в Telegram' : 'Надіслати відповідь';
 
-  const handleReply = () => {
-    const when = [formatTicketDate(ticket.date), ticket.time].filter(Boolean).join(', ');
-    const text = [
-      `Я кажу ТАК на «${ticket.title || 'Побачення'}» (${when})! 💖`,
-      orderedChoices.length > 0 &&
-        `Мій вибір: ${orderedChoices.map((c) => `${c.emoji} ${c.label}`).join(', ')}`,
-      dodgeCount > 0 && `Кнопка «${noLabel}» тікала ${dodgeCount}×`,
-      guestNote.trim() && `Коментар: ${guestNote.trim()}`,
-    ]
-      .filter(Boolean)
-      .join('\n');
+  const sendInTelegram = (text: string) =>
     openExternalUrl(
       invite.senderUsername
         ? `https://t.me/${invite.senderUsername}?text=${encodeURIComponent(text)}`
         : // Без ?d= і #hash: у хеші Telegram тримає підписані дані людини, їх пересилати не можна
           buildTelegramShareUrl(window.location.origin + window.location.pathname, text),
     );
-  };
 
   const yesScale = Math.min(1.24, 1 + dodgeCount * 0.055);
-  const noButtonLabel =
-    invite.dodgingNo && dodgeCount > 0
+  const noButtonLabel = offersOtherDay
+    ? 'Інший день або час'
+    : invite.dodgingNo && dodgeCount > 0
       ? DODGE_PHRASES[(dodgeCount - 1) % DODGE_PHRASES.length]
       : noLabel;
 
-  const currentStage = invite.stages[Math.min(stageIndex, Math.max(0, invite.stages.length - 1))];
-  const stageProgress = invite.stages.length
-    ? ((stageIndex + 1) / invite.stages.length) * 100
-    : 100;
+  const stageProgress = ((stageIndex + 1) / stages.length) * 100;
+
+  const sentPill = !previewMode && (responseStatus === 'notified' || responseStatus === 'sent') && (
+    <div className="sent-pill">
+      <Check size={15} />
+      {responseStatus === 'notified' ? 'Відповідь надіслано в Telegram!' : 'Відповідь збережено!'}
+    </div>
+  );
 
   return (
     <div
@@ -357,7 +377,7 @@ export function InviteViewer({
                     onClick={(e) => {
                       hapticSuccess();
                       triggerBurst(e.clientX, e.clientY);
-                      if (invite.stages.length > 0) {
+                      if (stages.length > 0) {
                         setStageIndex(0);
                         goStep('stages');
                       } else {
@@ -373,25 +393,25 @@ export function InviteViewer({
                     <button
                       type="button"
                       className="btn btn-secondary btn-sm dodge-no-btn"
-                      style={{
-                        transform: `translate(${dodgePos.x}px, ${dodgePos.y}px) scale(${Math.max(
-                          0.8,
-                          1 - dodgeCount * 0.03,
-                        )})`,
-                      }}
+                      style={
+                        dodging
+                          ? {
+                              transform: `translate(${dodgePos.x}px, ${dodgePos.y}px) scale(${Math.max(
+                                0.8,
+                                1 - dodgeCount * 0.03,
+                              )})`,
+                            }
+                          : undefined
+                      }
                       onPointerEnter={(e) => {
                         setHoveringYes(true);
                         // Дотик дає і pointerenter, і click: кнопка тікала б двічі за раз
                         if (e.pointerType === 'mouse') triggerDodge();
                       }}
                       onPointerLeave={() => setHoveringYes(false)}
-                      onClick={(e) => {
-                        if (invite.dodgingNo) {
-                          e.preventDefault();
-                          triggerDodge();
-                        } else {
-                          goStep('exit');
-                        }
+                      onClick={() => {
+                        if (dodging) triggerDodge();
+                        else goStep(invite.ticket.otherDay ? 'other' : 'exit');
                       }}
                     >
                       {noButtonLabel}
@@ -410,12 +430,58 @@ export function InviteViewer({
               </div>
             )}
 
+            {/* SCREEN 4b: "Yes, but another time" instead of a silent refusal */}
+            {step === 'other' && (
+              <form
+                className="viewer-card"
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (needsReply) return sendInTelegram(otherDayText(invite, otherDay));
+                  if (!(await sendResponse(false, [], otherDay))) return;
+                  setOtherDay('');
+                  hapticSuccess();
+                }}
+              >
+                <CatsIllustration size={previewMode ? 156 : 196} />
+                <div>
+                  <h2 className="viewer-title">Коли тобі зручніше?</h2>
+                  <p className="viewer-sub" style={{ marginTop: 8 }}>
+                    Напиши день або час, і домовимось
+                    {needsReply && !invite.senderUsername && '. У Telegram обери наш чат'}
+                  </p>
+                </div>
+                <label className="field guest-field">
+                  <span className="field-label">Хочу, але краще…</span>
+                  <input
+                    className="input"
+                    placeholder="у неділю після 15:00"
+                    maxLength={200}
+                    value={otherDay}
+                    onChange={(e) => setOtherDay(e.target.value)}
+                  />
+                </label>
+                <button
+                  type="submit"
+                  className="btn btn-primary btn-full"
+                  disabled={!otherDay.trim() || responseStatus === 'sending'}
+                >
+                  <Send size={18} />
+                  {needsReply ? replyLabel : 'Надіслати'}
+                </button>
+                {sentPill}
+                <button type="button" className="back-link" onClick={() => goStep('question')}>
+                  <ArrowLeft size={15} />
+                  Назад
+                </button>
+              </form>
+            )}
+
             {/* SCREEN 5+: Multi-stage date plan builder */}
             {step === 'stages' && currentStage && (
               <div className="viewer-card" key={currentStage.id}>
                 <div className="plan-progress">
                   <div className="plan-step-text">
-                    Етап {stageIndex + 1} з {invite.stages.length}
+                    Етап {stageIndex + 1} з {stages.length}
                   </div>
                   <div className="progress-track" style={{ margin: '2px 0 4px' }}>
                     <div className="progress-dashed">
@@ -427,29 +493,55 @@ export function InviteViewer({
                   </div>
                 </div>
 
-                <h2 className="viewer-title">{currentStage.title || `Етап ${stageIndex + 1}`}</h2>
+                <div>
+                  <h2 className="viewer-title">{currentStage.title || `Етап ${stageIndex + 1}`}</h2>
+                  {currentStage.multiple && <p className="viewer-sub">Можна обрати кілька</p>}
+                </div>
 
                 <div className={`plan-options ${currentStage.options.length > 5 ? 'dense' : ''}`}>
                   {currentStage.options.map((opt) => {
-                    // Так само порожню назву показує вже надіслане посилання
-                    const label = opt.label || 'Варіант';
-                    const isSelected = choices[currentStage.id]?.optionId === opt.id;
+                    const isSelected = picked.some((c) => c.optionId === opt.id);
                     return (
                       <button
                         key={opt.id}
                         type="button"
                         className={`plan-option-btn ${isSelected ? 'selected' : ''}`}
-                        onClick={() =>
-                          handleStageSelect(currentStage.id, currentStage.title, opt.id, opt.emoji, label)
-                        }
+                        aria-pressed={isSelected}
+                        onClick={() => handleOption(opt)}
                       >
                         <span className="plan-emoji">{opt.emoji || '✨'}</span>
-                        <span>{label}</span>
+                        <span>{opt.label || 'Варіант'}</span>
                         <span className="plan-check">{isSelected && <PawPrint size={16} />}</span>
                       </button>
                     );
                   })}
                 </div>
+
+                {(currentStage.multiple || currentStage.own) && (
+                  <form
+                    className="guest-field"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!isLateTap()) nextStage(choices);
+                    }}
+                  >
+                    {currentStage.own && (
+                      <input
+                        className="input"
+                        aria-label="Своя відповідь"
+                        placeholder={currentStage.id === DATE_STAGE ? 'Інший день або час' : 'Свій варіант'}
+                        maxLength={100}
+                        value={picked.find((c) => c.optionId === OWN_OPTION)?.label ?? ''}
+                        onChange={(e) =>
+                          setChoices({ ...choices, [currentStage.id]: writeOwn(currentStage, picked, e.target.value) })
+                        }
+                      />
+                    )}
+                    <button type="submit" className="btn btn-primary btn-full" disabled={!picked.length}>
+                      Далі{currentStage.multiple && picked.length > 0 && ` · обрано ${picked.length}`}
+                    </button>
+                  </form>
+                )}
 
                 <button
                   type="button"
@@ -498,7 +590,7 @@ export function InviteViewer({
                     <div className="ticket-meta">
                       <div className="ticket-meta-row">
                         <span>📅</span>
-                        <span>{formatTicketDate(ticket.date)}</span>
+                        <span>{ticket.day}</span>
                       </div>
                       {ticket.time && (
                         <div className="ticket-meta-row">
@@ -512,11 +604,11 @@ export function InviteViewer({
                       </div>
                     </div>
 
-                    {orderedChoices.length > 0 && (
+                    {plan.length > 0 && (
                       <div className="ticket-choices">
-                        {orderedChoices.map((c) => (
-                          <span key={c.stageId} className="ticket-choice-pill">
-                            {c.emoji} {c.label}
+                        {plan.map((c) => (
+                          <span key={`${c.stageId}-${c.optionId}`} className="ticket-choice-pill">
+                            {choiceText(c)}
                           </span>
                         ))}
                       </div>
@@ -556,18 +648,7 @@ export function InviteViewer({
                 </div>
 
                 <div className="ticket-actions">
-                  {!previewMode && responseStatus === 'notified' && (
-                    <div className="sent-pill">
-                      <Check size={15} />
-                      Відповідь надіслано в Telegram!
-                    </div>
-                  )}
-                  {!previewMode && responseStatus === 'sent' && (
-                    <div className="sent-pill">
-                      <Check size={15} />
-                      Вибір збережено!
-                    </div>
-                  )}
+                  {sentPill}
                   {!previewMode && needsReply && (
                     <div className="info-banner" style={{ textAlign: 'center', padding: '8px 12px' }}>
                       Щоб вибір дійшов до мене, натисни <b>«{replyLabel}»</b>
@@ -579,8 +660,8 @@ export function InviteViewer({
                     <div style={{ display: 'flex', gap: 6 }}>
                       <input
                         className="input"
-                        style={{ padding: '9px 12px', fontSize: '0.84rem' }}
-                        placeholder="Побажання чи коментар (необовʼязково)"
+                        aria-label="Коментар"
+                        placeholder="Побажання чи коментар"
                         maxLength={400}
                         value={guestNote}
                         onChange={(e) => setGuestNote(e.target.value)}
@@ -591,7 +672,7 @@ export function InviteViewer({
                           className="btn btn-primary btn-sm"
                           disabled={responseStatus === 'sending'}
                           onClick={async () => {
-                            if (!(await sendResponse(orderedChoices))) return;
+                            if (!(await sendResponse(true, pickedIn(stages, choices), guestNote))) return;
                             setGuestNote('');
                             hapticSuccess();
                           }}
@@ -605,13 +686,13 @@ export function InviteViewer({
                   <button
                     type="button"
                     className={`btn btn-full ${needsReply ? 'btn-primary' : 'btn-secondary'}`}
-                    onClick={handleReply}
+                    onClick={() => sendInTelegram(replyText(invite, choices, dodgeCount, guestNote))}
                   >
                     <Send size={18} />
                     {replyLabel}
                   </button>
 
-                  {hasDate && (
+                  {isIsoDate(ticket.date) && (
                     <button
                       type="button"
                       className="btn btn-secondary btn-full"
@@ -628,7 +709,7 @@ export function InviteViewer({
                         type="button"
                         className="btn btn-secondary btn-sm"
                         onClick={() => {
-                          downloadIcsFile(invite, orderedChoices);
+                          downloadIcsFile({ ...invite, ticket }, plan);
                           hapticSuccess();
                         }}
                       >
@@ -637,7 +718,7 @@ export function InviteViewer({
                       <button
                         type="button"
                         className="btn btn-secondary btn-sm"
-                        onClick={() => openExternalUrl(getGoogleCalendarUrl(invite, orderedChoices))}
+                        onClick={() => openExternalUrl(getGoogleCalendarUrl({ ...invite, ticket }, plan))}
                       >
                         Google Calendar
                       </button>

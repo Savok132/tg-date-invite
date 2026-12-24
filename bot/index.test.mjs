@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import { eventDates } from '../src/lib/calendar.ts';
-import { decodeInvitePayloadAsync, encodeInviteCompactAsync } from '../src/lib/codec.ts';
-import { createDefaultInvite, futureDateIso } from '../src/lib/defaults.ts';
+import { decodeInvitePayloadAsync, encodeInviteCompactAsync, fromCompact, toCompact } from '../src/lib/codec.ts';
+import { createDefaultInvite, createNewInvite, futureDateIso } from '../src/lib/defaults.ts';
 import { formatTicketDate } from '../src/lib/id.ts';
-import { MAX_OPTIONS, START_OPTIONS, TEMPLATES } from '../src/lib/library.ts';
+import { MAX_OPTIONS, newStage, START_OPTIONS, TEMPLATES } from '../src/lib/library.ts';
 import { buildTelegramShareUrl } from '../src/lib/telegram.ts';
 
 process.env.TELEGRAM_BOT_TOKEN = 'test';
@@ -67,14 +67,15 @@ test('чотири питання дають запрошення, яке сай
   assert.deepEqual([invite.recipientName, invite.senderName, invite.senderUsername], ['Оля', 'Іван', 'ivan_test']);
   assert.deepEqual([invite.questionText, invite.theme, invite.dodgingNo], ['Ти підеш зі мною на побачення?', 'rose', true]);
   assert.deepEqual(
-    invite.stages.map((s) => [s.title, s.options.length, s.options[0].emoji, s.options[0].label]),
+    invite.stages.map((s) => [s.title, s.options.length, s.options[0].emoji, s.options[0].label, s.own]),
     [
-      ['Що будемо їсти?', START_OPTIONS, '🍕', 'Піца'],
-      ['Що оберемо?', 2, '🏳️‍🌈', 'Парад'],
+      ['Що будемо їсти?', START_OPTIONS, '🍕', 'Піца', true],
+      ['Що оберемо?', 2, '🏳️‍🌈', 'Парад', true],
     ],
   );
   const { ticket } = invite;
   assert.deepEqual([ticket.date, ticket.time, ticket.locationEmoji, ticket.location], [date, '09:05', '☕', 'Кавʼярня на розі']);
+  assert.equal(ticket.otherDay, true);
   assert.equal(session(), undefined);
 
   // Перше повідомлення чисте, щоб його переслати; кнопки — у другому
@@ -324,6 +325,27 @@ test('сайт зберігає свої підписи й порожні пол
   for (const broken of ['', 'z', 'zAAAA', 'jbm90', 'k3j4h5g6']) {
     assert.equal(await decodeInvitePayloadAsync(broken), null, broken);
   }
+});
+
+test('дозволи й дати на вибір їдуть у посиланні, а старі запрошення їх не отримують', async () => {
+  const allowed = ({ stages, ticket }) => [stages.map((s) => [s.multiple, s.own]), ticket.extraDates, ticket.otherDay];
+  const old = { q: 'Підемо?', st: [['Їжа', [['🍕', 'Піца']]]], dt: '2026-01-02' };
+  assert.deepEqual(allowed(fromCompact(old)), [[[false, false]], [], false]);
+  // Стандартне запрошення досі дає те саме посилання, що й до появи дозволів
+  const { st, ds, od } = toCompact(createDefaultInvite());
+  assert.deepEqual([st.map((stage) => stage.length), ds, od], [[2, 2], undefined, undefined]);
+
+  const pairs = [[false, false], [true, false], [false, true], [true, true]];
+  const dates = ['2027-01-16', '2027-01-17', '2027-01-23'];
+  const invite = createNewInvite();
+  invite.stages = pairs.map(([multiple, own]) => ({ ...newStage('Їжа', ['Піца']), multiple, own }));
+  invite.ticket.extraDates = dates;
+  const decoded = await decodeInvitePayloadAsync(await encodeInviteCompactAsync(invite));
+  assert.deepEqual(allowed(decoded), [pairs, dates, true]);
+  assert.deepEqual(toCompact(decoded), toCompact(invite));
+
+  const { ticket } = fromCompact({ ds: ['завтра', 5, null, ...dates, '2027-01-24'] });
+  assert.deepEqual(ticket.extraDates, dates);
 });
 
 test('подія в календарі', () => {

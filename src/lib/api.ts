@@ -10,7 +10,7 @@ import {
   fromCompact,
   toCompact,
 } from './codec';
-import { createDefaultInvite } from './defaults';
+import { createNewInvite } from './defaults';
 import { makeId } from './id';
 import { getSenderUsername, getStartParam, getTgInitData, getTgUser } from './telegram';
 
@@ -201,7 +201,7 @@ export function getSavedInvites(): SavedInviteMeta[] {
 
 /** Нове запрошення від імені того, хто відкрив конструктор */
 export const freshDraft = (): InviteConfig => ({
-  ...createDefaultInvite(),
+  ...createNewInvite(),
   senderName: getTgUser()?.first_name ?? '',
   senderUsername: getSenderUsername(),
 });
