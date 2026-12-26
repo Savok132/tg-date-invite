@@ -1,5 +1,6 @@
 // Проходить сайт у справжньому Chrome, як на GitHub Pages: запрошення, конструктор, вузькі екрани.
-// npm run check:site спершу збирає dist. Знімки екрана — у тимчасовій папці, шлях наприкінці
+// npm run check:site спершу збирає dist. Знімки екрана — у тимчасовій папці, шлях наприкінці.
+// Швидше — частинами одночасно: node scripts/check-site.mjs 1/4, 2/4, 3/4 і 4/4
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -14,10 +15,14 @@ const { encodeCompact } = await import('../bot/index.mjs');
 const { decodeInvitePayloadAsync } = await import('../src/lib/codec.ts');
 
 const dist = path.join(import.meta.dirname, '..', 'dist');
+const [part, parts] = (process.argv[2] ?? '1/1').split('/').map(Number);
+assert.ok(part >= 1 && part <= parts, 'частину вказують так: 2/4');
 const pages = await servePages(dist);
 const chrome = await launch();
 let failed = 0;
+let count = 0;
 const step = async (name, fn) => {
+  if (count++ % parts !== part - 1) return;
   try { await fn(); console.log('✔', name); } catch (e) { failed++; console.log('✘', name, '\n ', e.message.slice(0, 900)); }
 };
 
@@ -99,7 +104,7 @@ await step('телефон: від серця до відповіді без use
   assert.equal(share.origin + share.pathname, 'https://t.me/share/url');
   assert.equal(share.searchParams.get('url'), pages.base);
   assert.equal(share.searchParams.get('text'),
-    'Я кажу ТАК на «Прогулянку» (вівторок, 5 січня, 16:00)! 💖\nМій вибір: 🍕 Піца, 🎬 Кіно\nКнопка «Подумаю» тікала 2×\nКоментар: Чекаю & радію 100%');
+    'Я кажу ТАК на «Прогулянку» (вівторок, 5 січня, 16:00)! 💖\nМісце: 🌳 Парк\nЇжа: 🍕 Піца\nПотім: 🎬 Кіно\nКнопка «Подумаю» тікала 2×\nКоментар: Чекаю & радію 100%');
   assert.doesNotMatch(url, /tgWebAppData|secret|\+/);
   // Файл календаря Mini App не завантажить, тож відкриває квиток з усіма відповідями у звичайному браузері
   await p.evaluate('window.Telegram.WebApp.openLink = (u) => window.__tg.push(u)');
@@ -204,7 +209,7 @@ await step('кілька відповідей, свій варіант і виб
   await p.shot(path.join(shots, '16-rich-ticket.png'));
   await p.tap('Відповісти в Telegram');
   assert.equal(await lastReply(p),
-    'Я кажу ТАК на «Прогулянку» (пʼятниця, 9 січня, 16:00)! 💖\nМій вибір: 🍕 Піца, 🥟 Вареники, ⛸️ Ковзанка');
+    'Я кажу ТАК на «Прогулянку» (пʼятниця, 9 січня, 16:00)! 💖\nМісце: 🌳 Парк\nЇжа: 🍕 Піца, 🥟 Вареники\nПотім: ⛸️ Ковзанка');
   await p.tap('Додати в календар'); await p.tap('Google Calendar');
   assert.match(await p.waitFor('window.__opened[1]'), /dates=20990109T160000%2F20990109T180000/);
 
@@ -242,7 +247,7 @@ await step('закрили й відкрили: відповідь на місц
   await p.waitText('Принтер квитків');
   await p.tap('Відповісти в Telegram');
   assert.equal(await lastReply(p),
-    'Я кажу ТАК на «Прогулянку» (середа, 7 січня, 16:00)! 💖\nМій вибір: 🍕 Піца, 🥟 Вареники, ☕ Кава\nКоментар: Чекаю');
+    'Я кажу ТАК на «Прогулянку» (середа, 7 січня, 16:00)! 💖\nМісце: 🌳 Парк\nЇжа: 🍕 Піца, 🥟 Вареники\nПотім: ☕ Кава\nКоментар: Чекаю');
   // Після «Apple» відповідь є ще й в адресі, і стара вона нову не затирає
   await p.tap('Додати в календар'); await p.tap('Apple / .ics'); await p.waitText('Файл не зʼявився?');
   await p.fill('.ticket-actions input', 'Чекаю дуже');
@@ -283,10 +288,20 @@ await step('«Інший день або час» замість мовчазн�
   await p.fill('.guest-field input', 'у неділю після 15:00');
   await p.shot(path.join(shots, '18-other.png'));
   await p.tap('Відповісти в Telegram');
-  assert.equal(await lastReply(p), 'Хочу на «Прогулянку», але краще в інший день або час: у неділю після 15:00 💌');
+  assert.equal(await lastReply(p),
+    'Хочу на «Прогулянку», але краще в інший день або час: у неділю після 15:00 💌\nМісце: 🌳 Парк\nКнопка «Подумаю» тікала 3×');
   await p.evaluate('document.querySelector(".guest-field input").focus()');
   await p.s('Input.dispatchKeyEvent', { type: 'keyDown', text: '\r', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
   await p.waitFor('window.__opened.length === 2 && window.__opened[0] === window.__opened[1]', 'Enter працює, як посилання');
+  // Повернулись і погодились: вписаний день усе одно доходить
+  await p.tap('Назад'); await p.tap('Звісно'); await p.tap('середа, 7 січня');
+  await p.waitText('Можна обрати кілька'); await p.tap('Піца'); await p.tap('Далі');
+  await p.waitText('Етап 3 з 3'); await p.tap('Кава');
+  await p.waitText('Принтер квитків');
+  await p.tap('Відповісти в Telegram');
+  await p.waitFor('window.__opened.length === 3', 'відповідь із квитка');
+  assert.equal(await lastReply(p),
+    'Я кажу ТАК на «Прогулянку» (середа, 7 січня, 16:00)! 💖\nІнший день або час: у неділю після 15:00\nМісце: 🌳 Парк\nЇжа: 🍕 Піца\nПотім: ☕ Кава\nКнопка «Подумаю» тікала 3×');
   assert.deepEqual(p.logs, []);
   await p.close();
 
@@ -636,16 +651,16 @@ const overflow = (width) => `(() => {
   return [...out].slice(0, 6);
 })()`;
 
-await step('вузькі екрани 320, 360, 390: усе влазить', async () => {
-  const long = {
-    ...base, r: 'Олександра-Катерина', q: 'Підеш зі мною на романтичну вечерю?', th: 'rose', nl: 'Не цього разу, дякую',
-    dt: '2099-01-05', ds: ['2099-01-07', '2099-01-08', '2099-01-09'], od: 1,
-    st: [['Що будемо їсти цього чудового вечора?', [['🧀', 'Сирна тарілка'], ['🍓', 'Полуниця й солодощі'], ['🍿', 'Карамельний попкорн']], 3],
-      ['Чим займемось після вечері?', [['🚶', 'Вечірня прогулянка містом'], ['🎬', 'Кіно'], ['🍰', 'Десерт і кава'], ['🎲', 'Настолки'], ['🎳', 'Боулінг'], ['⛸️', 'Ковзанка'], ['🎤', 'Караоке'], ['🖼️', 'Виставка']], 2]],
-    ti: 'Побачення за кавою', lo: 'Затишний ресторанчик на Подолі', le: '🕯️', lu: 'maps.example/x',
-  };
-  const found = [];
-  for (const width of [320, 360, 390]) {
+const long = {
+  ...base, r: 'Олександра-Катерина', q: 'Підеш зі мною на романтичну вечерю?', th: 'rose', nl: 'Не цього разу, дякую',
+  dt: '2099-01-05', ds: ['2099-01-07', '2099-01-08', '2099-01-09'], od: 1,
+  st: [['Що будемо їсти цього чудового вечора?', [['🧀', 'Сирна тарілка'], ['🍓', 'Полуниця й солодощі'], ['🍿', 'Карамельний попкорн']], 3],
+    ['Чим займемось після вечері?', [['🚶', 'Вечірня прогулянка містом'], ['🎬', 'Кіно'], ['🍰', 'Десерт і кава'], ['🎲', 'Настолки'], ['🎳', 'Боулінг'], ['⛸️', 'Ковзанка'], ['🎤', 'Караоке'], ['🖼️', 'Виставка']], 2]],
+  ti: 'Побачення за кавою', lo: 'Затишний ресторанчик на Подолі', le: '🕯️', lu: 'maps.example/x',
+};
+for (const width of [320, 360, 390]) {
+  await step(`вузький екран ${width}: усе влазить`, async () => {
+    const found = [];
     const check = async (p, where) => {
       await sleep(650);
       const r = await p.evaluate(overflow(width));
@@ -705,9 +720,9 @@ await step('вузькі екрани 320, 360, 390: усе влазить', asy
     await check(v, 'квиток');
     await v.shot(path.join(shots, `ticket-${width}.png`));
     await v.close();
-  }
-  assert.deepEqual(found, []);
-});
+    assert.deepEqual(found, []);
+  });
+}
 
 await chrome.close();
 pages.server.close();

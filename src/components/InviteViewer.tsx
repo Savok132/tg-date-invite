@@ -17,7 +17,6 @@ import {
   chosenTicket,
   DATE_STAGE,
   guestStages,
-  otherDayText,
   OWN_OPTION,
   pickedIn,
   pickOption,
@@ -250,14 +249,14 @@ export function InviteViewer({
 
   // Звичайне посилання в тій самій вкладці: нові вікна вбудовані браузери часто не відкривають, а відповідь
   // памʼятає пристрій. Авторові, який лише дивиться, нове вікно зберігає конструктор
-  const replyLink = (text: string, look: string) => (
+  const replyLink = (look: string) => (
     <a
       className={`btn btn-full ${look}`}
       href={
         invite.senderUsername
-          ? `https://t.me/${invite.senderUsername}?text=${encodeURIComponent(text)}`
+          ? `https://t.me/${invite.senderUsername}?text=${encodeURIComponent(replyText(invite, answer))}`
           : // Без ?d= і #hash: у хеші Telegram тримає підписані дані людини, їх пересилати не можна
-            buildTelegramShareUrl(window.location.origin + window.location.pathname, text)
+            buildTelegramShareUrl(window.location.origin + window.location.pathname, replyText(invite, answer))
       }
       target={inviteRef ? undefined : '_blank'}
       rel="noreferrer"
@@ -495,7 +494,7 @@ export function InviteViewer({
                   e.preventDefault();
                   // Enter у полі — те саме, що дотик до посилання
                   if (needsReply) return e.currentTarget.querySelector('a')?.click();
-                  if (!(await sendResponse(false, [], otherDay))) return;
+                  if (!(await sendResponse(false, pickedIn(stages, choices), otherDay))) return;
                   setOtherDay('');
                   hapticSuccess();
                 }}
@@ -519,7 +518,7 @@ export function InviteViewer({
                   />
                 </label>
                 {needsReply && otherDay.trim() ? (
-                  replyLink(otherDayText(invite, otherDay), 'btn-primary')
+                  replyLink('btn-primary')
                 ) : (
                   <button
                     type="submit"
@@ -745,10 +744,7 @@ export function InviteViewer({
                     </div>
                   )}
 
-                  {replyLink(
-                    replyText(invite, choices, dodgeCount, guestNote),
-                    needsReply ? 'btn-primary' : 'btn-secondary',
-                  )}
+                  {replyLink(needsReply ? 'btn-primary' : 'btn-secondary')}
 
                   {isIsoDate(ticket.date) && (
                     <button

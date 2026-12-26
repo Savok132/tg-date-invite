@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
-import { beforeEach, test } from 'node:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { after, beforeEach, test } from 'node:test';
 import { eventDates } from '../src/lib/calendar.ts';
 import { decodeInvitePayloadAsync, encodeInviteCompactAsync, fromCompact, toCompact } from '../src/lib/codec.ts';
 import { createDefaultInvite, createNewInvite, futureDateIso } from '../src/lib/defaults.ts';
@@ -9,7 +12,11 @@ import { buildTelegramShareUrl } from '../src/lib/telegram.ts';
 
 process.env.TELEGRAM_BOT_TOKEN = 'test';
 process.env.APP_URL = 'https://example.com/invite';
-const { encodeCompact, handleCallback, handleMessage, parseCustomOptions, parseDate, parseTime, splitEmoji } =
+process.env.OWNER_IDS = '1, 2';
+const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-notes-'));
+const NOTES = (process.env.NOTES_PATH = path.join(folder, 'Блокнот.md'));
+after(() => fs.rmSync(folder, { recursive: true }));
+const { encodeCompact, handleCallback, handleMessage, handleUpdate, parseCustomOptions, parseDate, parseTime, splitEmoji } =
   await import('./index.mjs');
 
 let calls = [];
@@ -33,6 +40,7 @@ beforeEach(() => {
   editError = '';
   networkFails = 0;
   state = { offset: 0, sessions: {} };
+  fs.rmSync(NOTES, { recursive: true, force: true });
 });
 
 const say = (text, extra) => handleMessage(state, { chat, from: user, text, ...extra });
@@ -41,6 +49,9 @@ const session = () => state.sessions[chat.id];
 const buttons = () => calls.at(-1).reply_markup.inline_keyboard.flat();
 const labels = () => buttons().map((b) => b.text);
 const methods = () => calls.map((c) => c.method);
+const lastText = () => calls.at(-1).text;
+const tap = (label) => press(buttons().find((b) => b.text === label).callback_data);
+const notes = () => fs.readFileSync(NOTES, 'utf8');
 
 /** Відповідає кнопками аж до програми, а із шаблоном — до готового запрошення */
 async function answer(start = 'wiz:start') {
@@ -175,7 +186,7 @@ test('/start пропонує продовжити незакінчене зап
 test('чернетка попередньої версії бота починається заново', async () => {
   const old = { step: 'location', draft: { r: 'Оля', st: [['Їжа', [['🍕', 'Піца']]]] } };
   state.sessions[chat.id] = structuredClone(old);
-  await say('Кавʼярня');
+  await say('/start');
   assert.equal(session(), undefined);
   assert.equal(buttons()[0].callback_data, 'wiz:start');
 
@@ -273,11 +284,164 @@ test('конструктор із клавіатури повертає поси
   assert.match(calls.at(-1).text, /Не вдалося прочитати/);
 });
 
-test('у групах бот мовчить', async () => {
-  const group = { id: -5, type: 'group' };
-  await handleMessage(state, { chat: group, from: user, text: '/start' });
-  await handleCallback(state, { id: '1', from: user, message: { chat: group }, data: 'wiz:start' });
+test('чужим і в групах бот мовчить, а власник має той самий блокнот з обох акаунтів', async () => {
+  for (const other of [{ id: 5, type: 'private' }, { id: -1, type: 'group' }, undefined]) {
+    for (const text of ['/start', '/notes', 'Думка']) await handleMessage(state, { chat: other, from: user, text });
+    for (const data of ['wiz:start', 'nb:all']) {
+      await handleCallback(state, { id: '1', from: user, message: { chat: other }, data });
+    }
+  }
   assert.equal(calls.length, 0);
+  assert.deepEqual(state, { offset: 0, sessions: {} });
+  assert.equal(fs.existsSync(NOTES), false);
+
+  await say('Думка');
+  await handleMessage(state, { chat: { id: 2, type: 'private' }, from: user, text: '/notes' });
+  assert.equal(calls.at(-1).chat_id, 2);
+  assert.deepEqual(labels(), ['📥 Нове · 1', '➕ Новий розділ']);
+});
+
+test('блокнот: записати, перенести, дописати в розділ, змінити, прибрати й повернути', async () => {
+  fs.writeFileSync(NOTES, '# Мій\n\n## 📥 Нове\n\n## 🎁 Подарунки\n- <Книга>\n- Чай\n');
+  await say('Какао\nз маршмелоу');
+  assert.match(lastText(), /^✅ Записано · <b>📥 Нове<\/b>\n\nКакао\nз маршмелоу\n/);
+  await tap('🎁 Подарунки');
+  assert.match(lastText(), /^✅ Перенесено · <b>🎁 Подарунки/);
+  assert.equal(notes(), '# Мій\n\n## 📥 Нове\n\n## 🎁 Подарунки\n- <Книга>\n- Чай\n- Какао\n  з маршмелоу\n');
+
+  // Перенесення не змінює, куди піде наступна думка, а відкритий розділ — змінює
+  await say('Думка');
+  assert.match(lastText(), /^✅ Записано · <b>📥 Нове/);
+  await tap('🗑 Прибрати');
+  await tap('← 📥 Нове');
+  assert.match(lastText(), /Тут ще порожньо/);
+  await tap('← Усі розділи');
+  await tap('🎁 Подарунки · 3');
+  assert.match(lastText(), /1\. &lt;Книга&gt;\n2\. Чай\n3\. Какао\nз маршмелоу\n/);
+  await say(undefined, { caption: 'Шарф', photo: [] });
+  assert.match(lastText(), /^✅ Записано · <b>🎁 Подарунки/);
+
+  await tap('← 🎁 Подарунки');
+  await tap('2');
+  await tap('✏️ Змінити');
+  assert.match(lastText(), /<code>Чай<\/code>/);
+  await say('Чай із жасмином');
+  assert.match(lastText(), /^✅ Змінено · <b>🎁 Подарунки<\/b>\n\nЧай із жасмином/);
+  const before = notes();
+  assert.match(before, /- <Книга>\n- Чай із жасмином\n- Какао\n {2}з маршмелоу\n- Шарф\n$/);
+
+  await tap('🗑 Прибрати');
+  assert.doesNotMatch(notes(), /жасмин/);
+  await tap('↩️ Повернути');
+  assert.equal(notes(), before, 'запис повертається на своє місце');
+
+  await say(undefined, { sticker: {} });
+  assert.match(lastText(), /лише текст/);
+  assert.equal(notes(), before);
+});
+
+test('кнопка з давнього повідомлення не чіпає іншого запису', async () => {
+  fs.writeFileSync(NOTES, '## А\n- раз\n- два\n');
+  await say('/notes');
+  await tap('А · 2');
+  const [{ callback_data: once }] = buttons();
+  await press(once);
+  const remove = buttons().find((b) => b.text === '🗑 Прибрати').callback_data;
+
+  // Тим часом файл змінили на компʼютері
+  const edited = '## А\n- нуль\n- раз\n- два\n';
+  fs.writeFileSync(NOTES, edited);
+  await press(once);
+  assert.match(lastText(), /\n\nраз$/);
+  await press(remove);
+  assert.equal(notes(), '## А\n- нуль\n- два\n');
+  for (const data of [once, remove, remove.replace('del', 'edit'), 'nb:undo:0', 'nb:open:0', 'nb:move:0:0']) {
+    calls = [];
+    await press(data);
+    assert.match(calls[0].text, /вже немає/, data);
+    assert.ok(labels().includes('А · 2'), data);
+  }
+  assert.equal(notes(), '## А\n- нуль\n- два\n');
+});
+
+test('текст дістається тому, що відкрили останнім: запрошенню чи блокноту', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-23T12:00') });
+  await say('/new');
+  await say('Оля');
+  await say('📒 Блокнот');
+  await say('Купити квіти');
+  assert.equal(session().step, 'day');
+  assert.equal(notes(), '## 📥 Нове\n- Купити квіти\n');
+
+  await say('/start');
+  await tap('▶️ Продовжити');
+  await say('25.12');
+  assert.equal(session().step, 'hour');
+  assert.equal(notes(), '## 📥 Нове\n- Купити квіти\n');
+
+  // Закинуте запрошення не перехоплює думок, але продовжити його можна
+  t.mock.timers.tick(61 * 60 * 1000);
+  await say('18:30');
+  assert.equal(session().step, 'hour');
+  assert.match(notes(), /- 18:30\n$/);
+  await say('/start');
+  assert.match(lastText(), /незакінчене запрошення для: <b>Оля/);
+});
+
+test('забута «Змінити» не затирає запису', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-23T12:00') });
+  const edit = async () => {
+    fs.writeFileSync(NOTES, '## А\n\n## Б\n- раз\n');
+    await say('/notes');
+    for (const label of ['Б · 1', '1', '✏️ Змінити']) await tap(label);
+  };
+  for (const forget of [() => t.mock.timers.tick(61 * 60 * 1000), () => press('nb:all'), () => say('/cancel')]) {
+    await edit();
+    await forget();
+    await say('нове');
+    assert.match(notes(), /- раз\n/);
+    assert.match(notes(), /- нове\n/);
+  }
+  await edit();
+  await say('/new');
+  await say('Оля');
+  assert.match(notes(), /- раз\n$/);
+});
+
+test('новий розділ, а довгий розділ — сторінками, які Telegram приймає', async () => {
+  await say('/notes');
+  await tap('➕ Новий розділ');
+  await say('🎬  Фільми\nразом');
+  assert.match(lastText(), /^<b>🎬 Фільми разом<\/b>\n\nТут ще порожньо/);
+  await say('Шрек');
+  assert.equal(notes(), '## 📥 Нове\n\n## 🎬 Фільми разом\n- Шрек\n');
+
+  const long = Array.from({ length: 100 }, (_, i) => `- ${i + 1} ${(i % 10 ? 'я' : '😺').repeat(i % 10 ? 60 : 2000)}`);
+  fs.writeFileSync(NOTES, `## А\n${long.join('\n')}\n`);
+  await say('/notes');
+  await tap('А · 100');
+  const seen = [];
+  for (;;) {
+    assert.ok(lastText().replace(/<[^>]+>/g, '').length <= 4096);
+    assert.ok(lastText().isWellFormed());
+    assert.ok(buttons().length <= 100);
+    seen.push(...labels().filter((label) => /^\d+$/.test(label)).map(Number));
+    if (!labels().includes('Наступні ›')) break;
+    await tap('Наступні ›');
+  }
+  assert.deepEqual(seen, long.map((_, i) => i + 1));
+  await tap('‹ Попередні');
+  assert.ok(labels().includes('Наступні ›'));
+});
+
+test('збій із файлом блокнота видно, і бот працює далі', async () => {
+  fs.mkdirSync(NOTES);
+  await handleUpdate(state, { message: { chat, from: user, text: 'Думка' } });
+  assert.match(lastText(), /не зберіг/);
+  await handleUpdate(state, { callback_query: { id: '1', from: user, message: { chat, message_id: 7 }, data: 'nb:all' } });
+  assert.match(lastText(), /не зберіг/);
+  await handleUpdate(state, { message: { chat, from: user, text: '/start' } });
+  assert.equal(buttons()[0].callback_data, 'wiz:start');
 });
 
 test('розбір дати, часу й емодзі', () => {
