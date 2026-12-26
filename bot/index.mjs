@@ -7,6 +7,7 @@ import { createNewInvite, futureDateIso } from '../src/lib/defaults.ts';
 import { suggestEmoji } from '../src/lib/emoji.ts';
 import { formatTicketDate, mapSearchUrl } from '../src/lib/id.ts';
 import { applyTemplate, MAX_OPTIONS, STAGE_SETS, START_OPTIONS, TEMPLATES, THEMES } from '../src/lib/library.ts';
+import { findNote, loadNotes, noteId, saveNotes, sectionId } from './notes.mjs';
 
 const STATE_PATH = path.join(import.meta.dirname, '.state.json');
 
@@ -18,6 +19,10 @@ try {
 
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 const APP_URL = (process.env.APP_URL || 'https://savok132.github.io/tg-date-invite').replace(/\/$/, '');
+// Блокнот особистий, тому бот відповідає лише цим людям
+const OWNER_IDS = (process.env.OWNER_IDS ?? '').split(',').map(Number).filter(Boolean);
+const NOTES_PATH = process.env.NOTES_PATH || path.join(import.meta.dirname, '.notes.md');
+const NOTES_LABEL = '📒 Блокнот';
 const NEW_INVITE_LABEL = '✨ Нове запрошення в боті';
 const INVITE_TEXT = 'Маю для тебе особливе запрошення 💌';
 
@@ -116,6 +121,16 @@ const dayMonth = (iso) => iso.slice(5).split('-').reverse().join('.');
 
 const log = (...args) => console.log(new Date().toLocaleTimeString(), ...args);
 
+function isOwner(chat) {
+  if (OWNER_IDS.includes(chat?.id)) return true;
+  // Звідси власник дізнається свій ID для OWNER_IDS
+  log(`чужий чат ${chat?.id}: мовчимо`);
+  return false;
+}
+
+/** За годину без відповіді питання вже не чекає: новий текст — це нова думка для блокнота */
+const isFresh = (asked) => Date.now() - asked < 60 * 60 * 1000;
+
 const btn = (text, callback_data) => ({ text, callback_data });
 
 /** Головна кнопка повідомлення кольорова: її видно серед решти */
@@ -155,19 +170,19 @@ const say = (chatId, text, extra) =>
 
 /** Після кнопки повідомлення змінюється на місці, після тексту приходить нове */
 async function show(chatId, [text, inline_keyboard], message_id) {
-  const reply_markup = { inline_keyboard };
+  const extra = { reply_markup: { inline_keyboard }, link_preview_options: { is_disabled: true } };
   if (message_id) {
     const edited = await tgCall('editMessageText', {
       chat_id: chatId,
       message_id,
       parse_mode: 'HTML',
       text,
-      reply_markup,
+      ...extra,
     });
     // «not modified»: кнопку натиснули двічі, і потрібне питання вже на екрані
     if (edited.ok || edited.description?.includes('not modified')) return edited;
   }
-  return say(chatId, text, { reply_markup });
+  return say(chatId, text, extra);
 }
 
 const mainMenu = () => [
@@ -194,19 +209,206 @@ async function sendMainMenu(chatId, user) {
     [
       '💌 <b>Привіт!</b>',
       '',
-      'Кнопка «🎨 Вебконструктор» унизу надсилає готове запрошення прямо в цей чат.',
+      `Напиши або перешли сюди будь-який текст, і я збережу його в «${NOTES_LABEL}».`,
       '',
-      `<i>Твій Chat ID: <code>${chatId}</code></i>`,
+      'Кнопка «🎨 Вебконструктор» унизу надсилає готове запрошення прямо в цей чат.',
     ].join('\n'),
     {
       reply_markup: {
-        keyboard: [[{ text: '🎨 Вебконструктор', web_app: { url } }], [{ text: NEW_INVITE_LABEL }]],
+        keyboard: [
+          [{ text: NOTES_LABEL }, { text: '🎨 Вебконструктор', web_app: { url } }],
+          [{ text: NEW_INVITE_LABEL }],
+        ],
         resize_keyboard: true,
         is_persistent: true,
       },
     },
   );
   await show(chatId, mainMenu());
+}
+
+// ---------- Блокнот ----------
+
+/** Запис для показу в повідомленні. Telegram рахує довжину так само, як length */
+const clip = (text, max) =>
+  escapeHtml(text.length > max ? `${text.slice(0, max).replace(/[\uD800-\uDBFF]$/, '')}…` : text);
+
+const nb = (text, ...data) => btn(text, `nb:${data.join(':')}`);
+
+const openButton = (label, section, page = 0) => nb(label, 'open', sectionId(section), page);
+
+/** Сторінки розділу: повідомлень, довших за 4096 символів, Telegram не приймає */
+function pagesOf({ notes }) {
+  const pages = [[]];
+  let size = 0;
+  notes.forEach((note, i) => {
+    const length = Math.min(note.length, 1000) + 6; // разом із номером і новим рядком
+    if (size + length > 3500 || pages.at(-1).length === 40) {
+      pages.push([]);
+      size = 0;
+    }
+    size += length;
+    pages.at(-1).push([i + 1, note]);
+  });
+  return pages;
+}
+
+const allSections = (sections) => [
+  [
+    `<b>${NOTES_LABEL}</b>`,
+    `Напиши або перешли сюди будь-який текст, і він одразу буде в «${escapeHtml(sections[0].title)}».`,
+  ].join('\n'),
+  [
+    ...rows(sections.map((section) => openButton(`${section.title} · ${section.notes.length}`, section)), 2),
+    [nb('➕ Новий розділ', 'add')],
+  ],
+];
+
+function sectionView(section, asked = 0) {
+  const pages = pagesOf(section);
+  const page = Math.min(asked, pages.length - 1);
+  const shown = pages[page];
+  return [
+    [
+      `<b>${escapeHtml(section.title)}</b>`,
+      shown.map(([number, note]) => `${number}. ${clip(note, 1000)}`).join('\n') || 'Тут ще порожньо.',
+      `<i>Напиши, і я додам сюди.${shown.length ? ' Номер відкриває запис: там його можна змінити, перенести чи прибрати.' : ''}</i>`,
+    ].join('\n\n'),
+    [
+      ...rows(shown.map(([number, note]) => nb(`${number}`, 'note', noteId(section, note))), 8),
+      ...rows(
+        [
+          pages[page - 1] && openButton('‹ Попередні', section, page - 1),
+          pages[page + 1] && openButton('Наступні ›', section, page + 1),
+        ].filter(Boolean),
+        2,
+      ),
+      [nb('← Усі розділи', 'all')],
+    ],
+  ];
+}
+
+function noteView(sections, section, note, done) {
+  const id = noteId(section, note);
+  const others = sections.filter((other) => other !== section);
+  return [
+    [
+      `${done ? `${done} · ` : ''}<b>${escapeHtml(section.title)}</b>`,
+      clip(note, 3500),
+      ...(others.length ? ['<i>Перенести в інший розділ:</i>'] : []),
+    ].join('\n\n'),
+    [
+      ...rows(others.map((other) => nb(other.title, 'move', id, sectionId(other))), 2),
+      [nb('✏️ Змінити', 'edit', id), nb('🗑 Прибрати', 'del', id)],
+      [openButton(`← ${section.title}`, section)],
+    ],
+  ];
+}
+
+/** Що відкрито в блокноті: розділ, куди піде новий запис, і запис, який змінюють */
+const deskOf = (state, chatId) => ((state.desks ??= {})[chatId] ??= {});
+
+/** Кнопки блокнота, а команда /notes — це кнопка «Усі розділи» */
+async function handleNotebook(state, chatId, [action, id, extra], cq) {
+  const book = loadNotes(NOTES_PATH);
+  const { sections } = book;
+  const desk = deskOf(state, chatId);
+  desk.asked = Date.now();
+  // Незакінчене запрошення чекає, поки його не продовжать із /start
+  if (state.sessions[chatId]) state.sessions[chatId].asked = 0;
+
+  const { section, index, note } = findNote(sections, id) ?? {};
+  const sectionOf = (key) => sections.find((other) => sectionId(other) === key);
+  let view;
+  switch (action) {
+    case 'open': {
+      const opened = sectionOf(id);
+      if (!opened) break;
+      desk.section = opened.title;
+      view = sectionView(opened, Number(extra));
+      break;
+    }
+    case 'add':
+      desk.edit = 'section';
+      view = ['Як назвати новий розділ? Можна зі смайликом, наприклад: <i>🎬 Фільми</i>.', [[nb('← Усі розділи', 'all')]]];
+      break;
+    case 'note':
+      if (note) view = noteView(sections, section, note);
+      break;
+    case 'edit':
+      if (!note) break;
+      desk.edit = id;
+      view = [
+        `Надішли новий текст. Щоб скопіювати теперішній, торкнись його:\n\n<code>${clip(note, 3500)}</code>`,
+        [[nb('← Не змінювати', 'note', id)]],
+      ];
+      break;
+    case 'move': {
+      const target = sectionOf(extra);
+      if (!note || !target) break;
+      section.notes.splice(index, 1);
+      target.notes.push(note);
+      saveNotes(NOTES_PATH, book);
+      view = noteView(sections, target, note, '✅ Перенесено');
+      break;
+    }
+    case 'del':
+      if (!note) break;
+      section.notes.splice(index, 1);
+      saveNotes(NOTES_PATH, book);
+      desk.removed = { id, title: section.title, index, note };
+      view = [
+        `🗑 Прибрано · <b>${escapeHtml(section.title)}</b>\n\n${clip(note, 3500)}`,
+        [[nb('↩️ Повернути', 'undo', id)], [openButton(`← ${section.title}`, section)]],
+      ];
+      break;
+    case 'undo': {
+      const { removed } = desk;
+      if (removed?.id !== id) break;
+      const home = sections.find(({ title }) => title === removed.title) ?? sections[0];
+      home.notes.splice(removed.index, 0, removed.note);
+      saveNotes(NOTES_PATH, book);
+      desk.removed = undefined;
+      view = noteView(sections, home, removed.note, '✅ Повернуто');
+      break;
+    }
+  }
+  if (cq) {
+    await tgCall('answerCallbackQuery', {
+      callback_query_id: cq.id,
+      text: view || action === 'all' ? undefined : 'Цього в блокноті вже немає.',
+    });
+  }
+  if (!view) desk.section = undefined;
+  return show(chatId, view ?? allSections(sections), cq?.message.message_id);
+}
+
+/** Новий запис, назва розділу після «Новий розділ» або нова редакція після «Змінити» */
+async function writeNote(state, msg, edit) {
+  const chatId = msg.chat.id;
+  const text = (msg.text || msg.caption || '').trim();
+  if (!text) return say(chatId, 'Записую лише текст. Якщо підписати фото, збережу підпис.');
+
+  const book = loadNotes(NOTES_PATH);
+  const { sections } = book;
+  const desk = deskOf(state, chatId);
+  const fresh = isFresh(desk.asked);
+  const named = (name) => sections.find(({ title }) => title === name);
+
+  if (fresh && edit === 'section') {
+    const title = cut(text.replace(/\s+/g, ' '), 40);
+    if (!named(title)) sections.push({ title, notes: [] });
+    saveNotes(NOTES_PATH, book);
+    desk.section = title;
+    return show(chatId, sectionView(named(title)));
+  }
+
+  const old = fresh && findNote(sections, edit);
+  const section = old?.section || (fresh && named(desk.section)) || sections[0];
+  if (old) section.notes[old.index] = text;
+  else section.notes.push(text);
+  saveNotes(NOTES_PATH, book);
+  return show(chatId, noteView(sections, section, text, old ? '✅ Змінено' : '✅ Записано'));
 }
 
 // ---------- Питання ----------
@@ -297,7 +499,9 @@ const PROMPTS = {
   },
 };
 
-function ask(chatId, { step, draft, quick }, message_id) {
+function ask(chatId, session, message_id) {
+  const { step, draft, quick } = session;
+  session.asked = Date.now();
   const [number, question, hint, buttons] = PROMPTS[step](draft);
   const answer = ANSWERS[step]?.(draft);
   const text = `<b>Крок ${number} з ${quick ? 3 : 4} · ${question}</b>\n${hint}`;
@@ -395,10 +599,12 @@ async function finishWizard(state, chatId, session) {
 
 export async function handleCallback(state, cq) {
   const { chat, message_id } = cq.message ?? {};
-  // Кнопки web_app Telegram дозволяє лише в особистому чаті
-  if (chat?.type !== 'private') return;
+  if (!isOwner(chat)) return;
+  // Будь-яка кнопка скасовує «Змінити»
+  deskOf(state, chat.id).edit = undefined;
 
   const [, key, value] = (cq.data || '').match(/^(\w+):(.+)$/) ?? [];
+  if (key === 'nb') return handleNotebook(state, chat.id, value.split(':'), cq);
   const template = key === 'tpl' && TEMPLATES.find(({ id }) => id === value);
   const starts = key === 'wiz' || template;
   const session = openSession(state, chat.id);
@@ -511,8 +717,12 @@ function applyAnswer(session, msg) {
 }
 
 export async function handleMessage(state, msg) {
-  if (msg.chat?.type !== 'private') return;
+  if (!isOwner(msg.chat)) return;
   const chatId = msg.chat.id;
+  const desk = deskOf(state, chatId);
+  const { edit } = desk;
+  // «Змінити» чекає лише на наступне повідомлення
+  desk.edit = undefined;
 
   // Вебконструктор, відкритий кнопкою клавіатури, повертає готове запрошення сюди
   if (msg.web_app_data) {
@@ -523,6 +733,7 @@ export async function handleMessage(state, msg) {
   }
 
   const text = (msg.text || '').trim();
+  if (text.startsWith('/notes') || text === NOTES_LABEL) return handleNotebook(state, chatId, ['all']);
   if (text.startsWith('/new') || text === NEW_INVITE_LABEL) return startWizard(state, chatId, msg.from);
 
   if (text.startsWith('/cancel')) {
@@ -531,6 +742,7 @@ export async function handleMessage(state, msg) {
   }
 
   const session = openSession(state, chatId);
+  if (!text.startsWith('/') && !isFresh(session?.asked)) return writeNote(state, msg, edit);
   if (!session || /^\/(start|help)/.test(text)) {
     if (session && (session.step !== 'who' || session.draft.r)) {
       const name = session.draft.r ? ` для: <b>${escapeHtml(session.draft.r)}</b>` : '';
@@ -560,24 +772,44 @@ function loadState() {
   }
 }
 
+/** Збій не має ні зупиняти бота, ні виглядати як збережений запис */
+export async function handleUpdate(state, { message, callback_query }) {
+  try {
+    if (callback_query) await handleCallback(state, callback_query);
+    else if (message) await handleMessage(state, message);
+  } catch (err) {
+    log('[помилка обробки]', err);
+    await say((message ?? callback_query.message).chat.id, 'Щось зламалося, і цього я не зберіг. Спробуй ще раз.');
+  }
+}
+
 async function main() {
   if (!TOKEN) {
     console.error('TELEGRAM_BOT_TOKEN не знайдено у .env');
     process.exit(1);
   }
   log(`Бот стартує (long polling). Сайт: ${APP_URL}`);
+  if (!OWNER_IDS.length) log('OWNER_IDS порожній, тому бот нікому не відповідає. Напиши йому, і тут зʼявиться твій ID');
 
   await tgCall('deleteWebhook');
-  await tgCall('setMyCommands', {
-    commands: [
-      { command: 'start', description: 'Меню, шаблони й незакінчене запрошення' },
-      { command: 'new', description: 'Нове запрошення за чотири питання' },
-      { command: 'cancel', description: 'Скасувати незакінчене запрошення' },
-    ],
-  });
-  await tgCall('setChatMenuButton', {
-    menu_button: { type: 'web_app', text: 'Конструктор', web_app: { url: APP_URL } },
-  });
+  // Команди й конструктор у меню бачить лише власник
+  await tgCall('deleteMyCommands');
+  await tgCall('setChatMenuButton', { menu_button: { type: 'default' } });
+  for (const chat_id of OWNER_IDS) {
+    await tgCall('setMyCommands', {
+      scope: { type: 'chat', chat_id },
+      commands: [
+        { command: 'notes', description: 'Блокнот' },
+        { command: 'start', description: 'Меню, шаблони й незакінчене запрошення' },
+        { command: 'new', description: 'Нове запрошення за чотири питання' },
+        { command: 'cancel', description: 'Скасувати незакінчене запрошення' },
+      ],
+    });
+    await tgCall('setChatMenuButton', {
+      chat_id,
+      menu_button: { type: 'web_app', text: 'Конструктор', web_app: { url: APP_URL } },
+    });
+  }
 
   const state = loadState();
   while (true) {
@@ -590,16 +822,11 @@ async function main() {
       await sleep(3000);
       continue;
     }
-    for (const { update_id, message, callback_query } of result) {
-      state.offset = update_id + 1;
-      log(callback_query ? `кнопка ${callback_query.data}` : 'повідомлення');
-      try {
-        if (callback_query) await handleCallback(state, callback_query);
-        else if (message) await handleMessage(state, message);
-        fs.writeFileSync(STATE_PATH, JSON.stringify(state, null, 2));
-      } catch (err) {
-        log('[помилка обробки]', err);
-      }
+    for (const update of result) {
+      state.offset = update.update_id + 1;
+      log(update.callback_query ? `кнопка ${update.callback_query.data}` : 'повідомлення');
+      await handleUpdate(state, update);
+      fs.writeFileSync(STATE_PATH, JSON.stringify(state, null, 2));
     }
   }
 }
