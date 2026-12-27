@@ -475,17 +475,18 @@ const sharingView = (state, id) =>
       ]
     : ['Текст голосових із цього чату приходить сюди. Бачиш його лише ти.', [[btn(SHARE_LABEL, `both:${id}`)]]];
 
+/** Власне голосове текстом потрібне лише співрозмовнику, тож без дозволу показувати обом бот його пропускає */
+const isWanted = (state, msg) => voiceOf(msg) && (msg.from.id === msg.chat.id || state.shared?.[msg.chat.id]);
+
 /** Чат, до якого власник підключив бота. Звідти беремо лише голосові, решту не читаємо */
 async function handleChatMessage(state, msg) {
+  if (!isWanted(state, msg)) return;
   const voice = voiceOf(msg);
-  if (!voice) return;
   const { business_connection_id, chat, from, message_id } = msg;
   const { result } = await tgCall('getBusinessConnection', { business_connection_id });
   // Підключити бота до свого акаунта може будь-хто
   if (!isOwner(result?.user)) return;
   const isShared = () => state.shared?.[chat.id];
-  // Власне голосове текстом потрібне лише співрозмовнику
-  if (from.id === result.user.id && !isShared()) return;
 
   const sent = new Date(msg.date * 1000).toLocaleString('uk', {
     day: '2-digit',
@@ -521,10 +522,10 @@ const missed = new Map();
  * Після вимкнення Telegram віддає все, що накопичилося, разом. Щоб не засипати діалог текстом, бот бере з кожного чату
  * лише два останні голосові, тому такі чекають на решту. `true`, якщо `update` відкладено.
  */
-export function postpone(update) {
+export function postpone(state, update) {
   const msg = update.business_message;
   // Коли бот увімкнений, голосове приходить за секунду
-  if (!msg || !voiceOf(msg) || Date.now() / 1000 - msg.date < 120) return false;
+  if (!msg || !isWanted(state, msg) || Date.now() / 1000 - msg.date < 120) return false;
   const chat = `${msg.business_connection_id} ${msg.chat.id}`;
   missed.set(chat, [...(missed.get(chat) ?? []), update].slice(-2));
   return true;
@@ -985,7 +986,7 @@ async function main() {
     for (const update of result) {
       state.offset = update.update_id + 1;
       log(update.callback_query ? `кнопка ${update.callback_query.data}` : 'повідомлення');
-      if (!postpone(update)) await handleUpdate(state, update);
+      if (!postpone(state, update)) await handleUpdate(state, update);
       fs.writeFileSync(STATE_PATH, JSON.stringify(state, null, 2));
     }
     // Повна сотня означає, що Telegram віддав ще не все

@@ -594,6 +594,8 @@ test('після вимкнення бот бере з кожного чату �
   });
   const old = (file_id, extra) => inChat({ voice: { file_id, duration: 1 }, date: now() - 600, ...extra });
   const other = { id: 7, first_name: 'Ігор' };
+  // Тут текст бачать обоє, тож і власне голосове — одне з двох
+  state.shared = { [other.id]: true };
   const backlog = [
     old('a'),
     old('b'),
@@ -602,16 +604,23 @@ test('після вимкнення бот бере з кожного чату �
     old('e'),
     // Той самий співрозмовник, але в іншому акаунті власника
     old('f', { business_connection_id: 'second' }),
+    old('g', { chat: other, from: user }),
   ];
-  assert.ok(backlog.every((update) => postpone(update)));
+  assert.ok(backlog.every((update) => postpone(state, update)));
   await handleMissed(state);
   await handleMissed(state);
   await voicesDone();
-  assert.deepEqual(heard, ['d', 'e', 'c', 'f']);
+  assert.deepEqual(heard, ['d', 'e', 'c', 'g', 'f']);
 
-  for (const update of [inChat({ voice }), old('g', { voice: undefined }), { message: { voice, date: 0 } }, { callback_query: {} }]) {
-    assert.equal(postpone(update), false);
-  }
+  const others = [
+    inChat({ voice }),
+    old('h', { voice: undefined }),
+    // Текст із цього чату бачить лише власник, тому його голосове не має витісняти чужих
+    old('i', { from: user }),
+    { message: { voice, date: 0 } },
+    { callback_query: {} },
+  ];
+  for (const update of others) assert.equal(postpone(state, update), false);
 });
 
 test('голосові йдуть по черзі, збій одного не зупиняє решти, а довгий текст ділиться', async (t) => {
