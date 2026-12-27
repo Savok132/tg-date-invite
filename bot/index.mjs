@@ -510,19 +510,41 @@ async function handleChatMessage(state, msg) {
     if (shown.ok) return;
     await tell(text, SAVE_VOICE);
     return tell(
-      '⚠️ У сам чат цей текст не потрапив. Перевір, чи дозволено мені відповідати: Налаштування → Автоматизація чатів. А якщо співрозмовник мовчить понад добу, Telegram мене туди не пускає.',
+      '⚠️ У сам чат цей текст не потрапив. Перевір, чи дозволено мені відповідати: Налаштування → Акаунт → Автоматизація чатів. А якщо співрозмовник мовчить понад добу, Telegram мене туди не пускає.',
     );
   });
+}
+
+const missed = new Map();
+
+/**
+ * Після вимкнення Telegram віддає все, що накопичилося, разом. Щоб не засипати діалог текстом, бот бере з кожного чату
+ * лише два останні голосові, тому такі чекають на решту. `true`, якщо `update` відкладено.
+ */
+export function postpone(update) {
+  const msg = update.business_message;
+  // Коли бот увімкнений, голосове приходить за секунду
+  if (!msg || !voiceOf(msg) || Date.now() / 1000 - msg.date < 120) return false;
+  const chat = `${msg.business_connection_id} ${msg.chat.id}`;
+  missed.set(chat, [...(missed.get(chat) ?? []), update].slice(-2));
+  return true;
+}
+
+export async function handleMissed(state) {
+  const updates = [...missed.values()].flat();
+  missed.clear();
+  for (const update of updates) await handleUpdate(state, update);
 }
 
 /** Інакше не видно, чи вдалося підключити: перше голосове може прийти й завтра */
 async function handleConnection({ user, user_chat_id, is_enabled, rights }) {
   if (!isOwner(user) || !is_enabled) return;
   const lines = [
-    `✅ Підключено. Текст першого голосового з кожного чату прийде сюди, з кнопкою «${SHARE_LABEL}». Натисни її, і далі текст буде прямо в тому чаті.`,
+    `✅ Підключено. Кнопка «${SHARE_LABEL}» прийде сюди разом із текстом першого голосового. Натисни її, і далі текст буде прямо в тому чаті.`,
+    'Щоб не чекати, відкрий той чат, натисни вгорі на значок налаштувань поруч із моїм імʼям і вибери «Керувати ботом».',
   ];
   // Цей дозвіл Telegram сам не вмикає
-  if (!rights?.can_reply) lines.push('⚠️ Щоб я міг там писати, увімкни мені в «Автоматизації чатів» дозвіл відповідати.');
+  if (!rights?.can_reply) lines.push('⚠️ Щоб я міг там писати, увімкни мені в «Автоматизації чатів» дозвіл «Відповідати».');
   return say(user_chat_id, lines.join('\n\n'));
 }
 
@@ -963,9 +985,11 @@ async function main() {
     for (const update of result) {
       state.offset = update.update_id + 1;
       log(update.callback_query ? `кнопка ${update.callback_query.data}` : 'повідомлення');
-      await handleUpdate(state, update);
+      if (!postpone(update)) await handleUpdate(state, update);
       fs.writeFileSync(STATE_PATH, JSON.stringify(state, null, 2));
     }
+    // Повна сотня означає, що Telegram віддав ще не все
+    if (result.length < 100) await handleMissed(state);
   }
 }
 

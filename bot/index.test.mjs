@@ -22,10 +22,12 @@ const {
   encodeCompact,
   handleCallback,
   handleMessage,
+  handleMissed,
   handleUpdate,
   parseCustomOptions,
   parseDate,
   parseTime,
+  postpone,
   splitEmoji,
   voicesDone,
 } = await import('./index.mjs');
@@ -77,9 +79,12 @@ const notes = () => fs.readFileSync(NOTES, 'utf8');
 /** Повідомлення в чаті, до якого власник підключив бота */
 const friend = { id: 5, first_name: '<Оля>' };
 const voice = { file_id: 'a', duration: 67 };
+const now = () => Math.floor(Date.now() / 1000);
+const inChat = (extra) => ({
+  business_message: { business_connection_id: 'c', chat: friend, from: friend, message_id: 9, date: now(), ...extra },
+});
 async function receive(extra) {
-  const business_message = { business_connection_id: 'c', chat: friend, from: friend, message_id: 9, date: 1_800_000_000, ...extra };
-  await handleUpdate(state, { business_message });
+  await handleUpdate(state, inChat(extra));
   await voicesDone();
 }
 
@@ -508,7 +513,7 @@ test('без дозволу голосове з підключеного чат�
   assert.match(lastText(), /Підключено/);
   assert.doesNotMatch(lastText(), /⚠️/);
   await connect();
-  assert.match(lastText(), /⚠️.*дозвіл відповідати/);
+  assert.match(lastText(), /⚠️.*дозвіл «Відповідати»/);
 
   calls = [];
   await receive({ text: '/start' });
@@ -579,6 +584,34 @@ test('про збій, тишу й закритий чат дізнається 
   await receive({ voice });
   assert.match(lastText(), /Не вдалося/);
   assert.ok(calls.every(({ chat_id = 1 }) => chat_id === 1));
+});
+
+test('після вимкнення бот бере з кожного чату лише два останні голосові, а свіжі всі', async (t) => {
+  const heard = [];
+  t.mock.method(speech, 'recognize', async (bytes) => {
+    heard.push(`${bytes}`);
+    return 'Привіт';
+  });
+  const old = (file_id, extra) => inChat({ voice: { file_id, duration: 1 }, date: now() - 600, ...extra });
+  const other = { id: 7, first_name: 'Ігор' };
+  const backlog = [
+    old('a'),
+    old('b'),
+    old('c', { chat: other, from: other }),
+    old('d', { voice: undefined, video_note: { file_id: 'd', duration: 1 } }),
+    old('e'),
+    // Той самий співрозмовник, але в іншому акаунті власника
+    old('f', { business_connection_id: 'second' }),
+  ];
+  assert.ok(backlog.every((update) => postpone(update)));
+  await handleMissed(state);
+  await handleMissed(state);
+  await voicesDone();
+  assert.deepEqual(heard, ['d', 'e', 'c', 'f']);
+
+  for (const update of [inChat({ voice }), old('g', { voice: undefined }), { message: { voice, date: 0 } }, { callback_query: {} }]) {
+    assert.equal(postpone(update), false);
+  }
 });
 
 test('голосові йдуть по черзі, збій одного не зупиняє решти, а довгий текст ділиться', async (t) => {
