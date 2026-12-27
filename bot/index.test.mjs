@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, beforeEach, test } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { eventDates } from '../src/lib/calendar.ts';
 import { decodeInvitePayloadAsync, encodeInviteCompactAsync, fromCompact, toCompact } from '../src/lib/codec.ts';
 import { createDefaultInvite, createNewInvite, futureDateIso } from '../src/lib/defaults.ts';
@@ -16,19 +17,37 @@ process.env.OWNER_IDS = '1, 2';
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-notes-'));
 const NOTES = (process.env.NOTES_PATH = path.join(folder, 'Блокнот.md'));
 after(() => fs.rmSync(folder, { recursive: true }));
-const { encodeCompact, handleCallback, handleMessage, handleUpdate, parseCustomOptions, parseDate, parseTime, splitEmoji } =
-  await import('./index.mjs');
+Object.assign(process.env, { VOICE_PYTHON: 'python', VOICE_MODEL: 'model' });
+const {
+  encodeCompact,
+  handleCallback,
+  handleMessage,
+  handleUpdate,
+  parseCustomOptions,
+  parseDate,
+  parseTime,
+  splitEmoji,
+  voicesDone,
+} = await import('./index.mjs');
+const { speech } = await import('./voice.mjs');
 
 let calls = [];
 let failSending = false;
 let editError = '';
 let networkFails = 0;
+let connection;
+let chatClosed = false;
 globalThis.fetch = async (url, init) => {
   if (networkFails-- > 0) throw new TypeError('fetch failed');
   const method = String(url).split('/').pop();
-  calls.push({ method, ...JSON.parse(init.body) });
+  // Голосове завантажують за адресою з getFile, і тут його вміст — це його ж file_id
+  if (!init.body) return new Response(method);
+  const payload = JSON.parse(init.body);
+  calls.push({ method, ...payload });
   if (editError && method === 'editMessageText') return Response.json({ ok: false, description: editError });
-  return Response.json({ ok: !(failSending && method === 'sendMessage'), result: {} });
+  if (chatClosed && payload.business_connection_id && method === 'sendMessage') return Response.json({ ok: false });
+  const results = { getFile: { file_path: `voice/${payload.file_id}` }, getBusinessConnection: connection };
+  return Response.json({ ok: !(failSending && method === 'sendMessage'), result: results[method] ?? {} });
 };
 
 const user = { id: 1, first_name: 'Іван', username: 'ivan_test' };
@@ -39,6 +58,8 @@ beforeEach(() => {
   failSending = false;
   editError = '';
   networkFails = 0;
+  connection = { user: { id: 1 }, user_chat_id: 1 };
+  chatClosed = false;
   state = { offset: 0, sessions: {} };
   fs.rmSync(NOTES, { recursive: true, force: true });
 });
@@ -52,6 +73,15 @@ const methods = () => calls.map((c) => c.method);
 const lastText = () => calls.at(-1).text;
 const tap = (label) => press(buttons().find((b) => b.text === label).callback_data);
 const notes = () => fs.readFileSync(NOTES, 'utf8');
+
+/** Повідомлення в чаті, до якого власник підключив бота */
+const friend = { id: 5, first_name: '<Оля>' };
+const voice = { file_id: 'a', duration: 67 };
+async function receive(extra) {
+  const business_message = { business_connection_id: 'c', chat: friend, from: friend, message_id: 9, date: 1_800_000_000, ...extra };
+  await handleUpdate(state, { business_message });
+  await voicesDone();
+}
 
 /** Відповідає кнопками аж до програми, а із шаблоном — до готового запрошення */
 async function answer(start = 'wiz:start') {
@@ -442,6 +472,142 @@ test('збій із файлом блокнота видно, і бот прац
   assert.match(lastText(), /не зберіг/);
   await handleUpdate(state, { message: { chat, from: user, text: '/start' } });
   assert.equal(buttons()[0].callback_data, 'wiz:start');
+});
+
+test('голосове й кружок стають текстом, а кнопка кладе його в блокнот', async (t) => {
+  const heard = { a: 'Купити <квіти>', b: 'Кіно о сьомій' };
+  t.mock.method(speech, 'recognize', async (bytes) => heard[bytes]);
+  await say('/new');
+  await say(undefined, { message_id: 3, voice: { file_id: 'a', duration: 5 } });
+  assert.equal(calls.find((c) => c.method === 'setMessageReaction').message_id, 3);
+  await voicesDone();
+  assert.equal(lastText(), 'Купити &lt;квіти&gt;');
+  assert.equal(calls.at(-1).reply_parameters.message_id, 3);
+  assert.equal(session().step, 'who', 'питання про запрошення далі чекає на відповідь');
+
+  // Після дотику Telegram повертає текст уже без розмітки. Подвійний дотик не дублює запису
+  const [{ callback_data: data }] = buttons();
+  for (let i = 0; i < 2; i++) {
+    await handleCallback(state, { id: '1', from: user, message: { chat, message_id: 7, text: heard.a }, data });
+    assert.match(lastText(), /^✅ Записано · <b>📥 Нове<\/b>\n\nКупити &lt;квіти&gt;/);
+    assert.equal(notes(), '## 📥 Нове\n- Купити <квіти>\n');
+  }
+  // Давнього повідомлення Telegram уже не показує
+  await press(data);
+  assert.equal(notes(), '## 📥 Нове\n- Купити <квіти>\n');
+
+  await say(undefined, { message_id: 4, video_note: { file_id: 'b', duration: 5 } });
+  await voicesDone();
+  assert.equal(lastText(), heard.b);
+});
+
+test('без дозволу голосове з підключеного чату бачить лише власник, а решту листування бот не чіпає', async (t) => {
+  const recognize = t.mock.method(speech, 'recognize', async () => 'Привіт');
+  const connect = (extra) => handleUpdate(state, { business_connection: { ...connection, is_enabled: true, ...extra } });
+  await connect({ rights: { can_reply: true } });
+  assert.match(lastText(), /Підключено/);
+  assert.doesNotMatch(lastText(), /⚠️/);
+  await connect();
+  assert.match(lastText(), /⚠️.*дозвіл відповідати/);
+
+  calls = [];
+  await receive({ text: '/start' });
+  assert.equal(calls.length, 0);
+  await receive({ voice });
+  assert.equal(calls.at(-1).chat_id, 1);
+  assert.match(lastText(), /^🎙 <b>&lt;Оля&gt;<\/b>, \d\d\.\d\d, \d\d:\d\d · 1:07\nПривіт$/);
+  assert.deepEqual(labels(), ['📒 У блокнот', '💬 Показувати обом у чаті']);
+
+  // Власні голосові й чати чужих людей, які підключили бота до себе
+  await receive({ voice, from: user });
+  state.shared = { [friend.id]: true };
+  connection = { user: { id: 6 }, user_chat_id: 6 };
+  await receive({ voice });
+  await connect();
+  await handleUpdate(state, { business_message: { voice } });
+  await voicesDone();
+  assert.equal(recognize.mock.callCount(), 1);
+  assert.ok(calls.every(({ chat_id = 1 }) => chat_id === 1), 'нікому іншому бот не пише');
+});
+
+test('з дозволу власника текст голосових обох зʼявляється прямо в чаті, і лише в цьому', async (t) => {
+  t.mock.method(speech, 'recognize', async () => 'Я <3 тебе');
+  await receive({ voice });
+  await tap('💬 Показувати обом у чаті');
+  assert.match(lastText(), /Бачите його обоє/);
+
+  for (const extra of [{ voice }, { voice, from: user }, { video_note: voice }]) {
+    calls = [];
+    await receive(extra);
+    const [shown, ...rest] = calls.filter((c) => c.method === 'sendMessage');
+    assert.equal(rest.length, 0);
+    assert.deepEqual([shown.chat_id, shown.business_connection_id, shown.reply_parameters], [5, 'c', { message_id: 9 }]);
+    assert.match(shown.text, /розшифровка:<\/i>\n<blockquote expandable>Я &lt;3 тебе<\/blockquote>$/);
+    assert.equal(shown.reply_markup, undefined, 'кнопки бота побачив би й співрозмовник');
+  }
+
+  const other = { id: 7, first_name: 'Ігор' };
+  await receive({ voice, chat: other, from: other });
+  assert.equal(calls.at(-1).chat_id, 1);
+
+  // «Керувати ботом» угорі того чату веде до тієї самої кнопки
+  await say('/start bizChat5');
+  await tap('🙈 Показувати лише мені');
+  assert.deepEqual(labels(), ['💬 Показувати обом у чаті']);
+  await receive({ voice });
+  assert.equal(calls.at(-1).chat_id, 1);
+});
+
+test('про збій, тишу й закритий чат дізнається лише власник, і текст не губиться', async (t) => {
+  const recognize = t.mock.method(speech, 'recognize', async () => 'Привіт');
+  state.shared = { [friend.id]: true };
+  chatClosed = true;
+  await receive({ voice });
+  const [refused, saved, reason] = calls.filter((c) => c.method === 'sendMessage');
+  assert.deepEqual([refused.chat_id, saved.chat_id, reason.chat_id], [5, 1, 1]);
+  assert.match(saved.text, /Привіт$/);
+  assert.match(reason.text, /не потрапив/);
+
+  chatClosed = false;
+  calls = [];
+  recognize.mock.mockImplementationOnce(async () => '');
+  await receive({ voice });
+  assert.match(lastText(), /Слів тут не чути/);
+  recognize.mock.mockImplementationOnce(async () => {
+    throw new Error('зламаний запис');
+  });
+  await receive({ voice });
+  assert.match(lastText(), /Не вдалося/);
+  assert.ok(calls.every(({ chat_id = 1 }) => chat_id === 1));
+});
+
+test('голосові йдуть по черзі, збій одного не зупиняє решти, а довгий текст ділиться', async (t) => {
+  const long = Array.from({ length: 1500 }, (_, i) => `слово${i}`).join(' ');
+  const { promise, resolve } = Promise.withResolvers();
+  const started = [];
+  t.mock.method(speech, 'recognize', async (bytes) => {
+    started.push(`${bytes}`);
+    if (started.length > 1) return started.length === 2 ? '' : long;
+    await promise;
+    throw new Error('зламаний запис');
+  });
+  for (const file_id of ['a', 'b', 'c']) await say(undefined, { voice: { file_id, duration: 1 } });
+  // Поки перше розпізнається, бот відповідає, а друге чекає
+  await say('Думка');
+  assert.match(notes(), /Думка/);
+  await sleep(20);
+  assert.deepEqual(started, ['a']);
+
+  calls = [];
+  resolve();
+  await voicesDone();
+  assert.deepEqual(started, ['a', 'b', 'c']);
+  const [failed, silent, ...parts] = calls.filter((c) => c.method === 'sendMessage');
+  assert.match(failed.text, /Не вдалося/);
+  assert.match(silent.text, /Слів тут не чути/);
+  assert.deepEqual(silent.reply_markup.inline_keyboard, []);
+  assert.ok(parts.every(({ text }) => text.length <= 4096));
+  assert.equal(parts.map(({ text }) => text).join(' '), long);
 });
 
 test('розбір дати, часу й емодзі', () => {

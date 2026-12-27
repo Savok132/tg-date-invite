@@ -8,6 +8,7 @@ import { suggestEmoji } from '../src/lib/emoji.ts';
 import { formatTicketDate, mapSearchUrl } from '../src/lib/id.ts';
 import { applyTemplate, MAX_OPTIONS, STAGE_SETS, START_OPTIONS, TEMPLATES, THEMES } from '../src/lib/library.ts';
 import { findNote, loadNotes, noteId, saveNotes, sectionId } from './notes.mjs';
+import { speech } from './voice.mjs';
 
 const STATE_PATH = path.join(import.meta.dirname, '.state.json');
 
@@ -22,6 +23,8 @@ const APP_URL = (process.env.APP_URL || 'https://savok132.github.io/tg-date-invi
 // Блокнот особистий, тому бот відповідає лише цим людям
 const OWNER_IDS = (process.env.OWNER_IDS ?? '').split(',').map(Number).filter(Boolean);
 const NOTES_PATH = process.env.NOTES_PATH || path.join(import.meta.dirname, '.notes.md');
+// Без моделі на цьому компʼютері бот голосових не бере й чужих чатів не просить
+const HEARS_VOICE = Boolean(process.env.VOICE_PYTHON && process.env.VOICE_MODEL);
 const NOTES_LABEL = '📒 Блокнот';
 const NEW_INVITE_LABEL = '✨ Нове запрошення в боті';
 const INVITE_TEXT = 'Маю для тебе особливе запрошення 💌';
@@ -209,7 +212,7 @@ async function sendMainMenu(chatId, user) {
     [
       '💌 <b>Привіт!</b>',
       '',
-      `Напиши або перешли сюди будь-який текст, і я збережу його в «${NOTES_LABEL}».`,
+      `Напиши або перешли сюди будь-який текст, і я збережу його в «${NOTES_LABEL}».${HEARS_VOICE ? ' Голосове або кружок перетворю на текст.' : ''}`,
       '',
       'Кнопка «🎨 Вебконструктор» унизу надсилає готове запрошення прямо в цей чат.',
     ].join('\n'),
@@ -372,6 +375,16 @@ async function handleNotebook(state, chatId, [action, id, extra], cq) {
       view = noteView(sections, home, removed.note, '✅ Повернуто');
       break;
     }
+    case 'voice': {
+      // Розшифрований текст є лише в самому повідомленні
+      const { text } = cq.message;
+      if (!text) break;
+      // Подвійне натискання не дублює запису
+      if (!sections[0].notes.includes(text)) sections[0].notes.push(text);
+      saveNotes(NOTES_PATH, book);
+      view = noteView(sections, sections[0], text, '✅ Записано');
+      break;
+    }
   }
   if (cq) {
     await tgCall('answerCallbackQuery', {
@@ -409,6 +422,108 @@ async function writeNote(state, msg, edit) {
   else section.notes.push(text);
   saveNotes(NOTES_PATH, book);
   return show(chatId, noteView(sections, section, text, old ? '✅ Змінено' : '✅ Записано'));
+}
+
+// ---------- Голосові ----------
+
+/**
+ * Дві розшифровки водночас цей компʼютер не потягне, тому голосові стають у чергу.
+ * shortcut: черга живе в памʼяті; якщо бота вимикатимуть посеред неї, зберігати її в .state.json
+ */
+let queue = Promise.resolve();
+/** Тести чекають, поки черга спорожніє */
+export const voicesDone = () => queue;
+
+const voiceOf = ({ voice, video_note }) => voice ?? video_note;
+
+const SAVE_VOICE = nb('📒 У блокнот', 'voice');
+const SHARE_LABEL = '💬 Показувати обом у чаті';
+
+async function download(file_id) {
+  const { result } = await tgCall('getFile', { file_id });
+  const res = await fetch(`https://api.telegram.org/file/bot${TOKEN}/${result.file_path}`, {
+    signal: AbortSignal.timeout(60_000),
+  });
+  if (!res.ok) throw new Error(`файл не завантажився: ${res.status}`);
+  return Buffer.from(await res.arrayBuffer());
+}
+
+/** Розшифровує у фоні, тож бот тим часом відповідає далі. `deliver` віддає текст, `tell` каже власнику, чому його немає */
+function transcribe({ file_id }, tell, deliver) {
+  queue = queue
+    .then(async () => {
+      const text = await speech.recognize(await download(file_id));
+      if (!text) return tell('<i>Слів тут не чути.</i>');
+      // Повідомлень, довших за 4096 символів, Telegram не приймає
+      for (const part of text.match(/\S[\s\S]{0,3500}(?!\S)/g)) await deliver(escapeHtml(part));
+    })
+    .catch((err) => {
+      log('[голосове]', err.message);
+      return tell('Не вдалося розшифрувати. Перешли це голосове сюди, і я спробую ще раз.');
+    });
+}
+
+/**
+ * Де показувати текст голосових із чату `id`. Повідомлення туди йдуть від імені власника, а Telegram спершу пропонує
+ * підключити бота до всіх чатів, тому без цієї кнопки бот у чат не пише.
+ */
+const sharingView = (state, id) =>
+  state.shared?.[id]
+    ? [
+        '✅ Голосові й кружки в цьому чаті, і твої теж, тепер стають текстом прямо там. Бачите його обоє.',
+        [[btn('🙈 Показувати лише мені', `mine:${id}`)]],
+      ]
+    : ['Текст голосових із цього чату приходить сюди. Бачиш його лише ти.', [[btn(SHARE_LABEL, `both:${id}`)]]];
+
+/** Чат, до якого власник підключив бота. Звідти беремо лише голосові, решту не читаємо */
+async function handleChatMessage(state, msg) {
+  const voice = voiceOf(msg);
+  if (!voice) return;
+  const { business_connection_id, chat, from, message_id } = msg;
+  const { result } = await tgCall('getBusinessConnection', { business_connection_id });
+  // Підключити бота до свого акаунта може будь-хто
+  if (!isOwner(result?.user)) return;
+  const isShared = () => state.shared?.[chat.id];
+  // Власне голосове текстом потрібне лише співрозмовнику
+  if (from.id === result.user.id && !isShared()) return;
+
+  const sent = new Date(msg.date * 1000).toLocaleString('uk', {
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+  const length = `${Math.floor(voice.duration / 60)}:${String(voice.duration % 60).padStart(2, '0')}`;
+  const header = `🎙 <b>${escapeHtml(from.first_name)}</b>, ${sent} · ${length}\n`;
+  const tell = (text, ...buttons) =>
+    say(result.user_chat_id, header + text, { reply_markup: { inline_keyboard: rows(buttons, 1) } });
+
+  transcribe(voice, tell, async (text) => {
+    if (!isShared()) return tell(text, SAVE_VOICE, btn(SHARE_LABEL, `both:${chat.id}`));
+    // Співрозмовник бачить це як повідомлення власника, тому підписуємо, що це розшифровка
+    const shown = await say(chat.id, `🤖 <i>Автоматична розшифровка:</i>\n<blockquote expandable>${text}</blockquote>`, {
+      business_connection_id,
+      reply_parameters: { message_id },
+      // Про саме голосове людина сповіщення вже отримала
+      disable_notification: true,
+    });
+    if (shown.ok) return;
+    await tell(text, SAVE_VOICE);
+    return tell(
+      '⚠️ У сам чат цей текст не потрапив. Перевір, чи дозволено мені відповідати: Налаштування → Автоматизація чатів. А якщо співрозмовник мовчить понад добу, Telegram мене туди не пускає.',
+    );
+  });
+}
+
+/** Інакше не видно, чи вдалося підключити: перше голосове може прийти й завтра */
+async function handleConnection({ user, user_chat_id, is_enabled, rights }) {
+  if (!isOwner(user) || !is_enabled) return;
+  const lines = [
+    `✅ Підключено. Текст першого голосового з кожного чату прийде сюди, з кнопкою «${SHARE_LABEL}». Натисни її, і далі текст буде прямо в тому чаті.`,
+  ];
+  // Цей дозвіл Telegram сам не вмикає
+  if (!rights?.can_reply) lines.push('⚠️ Щоб я міг там писати, увімкни мені в «Автоматизації чатів» дозвіл відповідати.');
+  return say(user_chat_id, lines.join('\n\n'));
 }
 
 // ---------- Питання ----------
@@ -605,6 +720,11 @@ export async function handleCallback(state, cq) {
 
   const [, key, value] = (cq.data || '').match(/^(\w+):(.+)$/) ?? [];
   if (key === 'nb') return handleNotebook(state, chat.id, value.split(':'), cq);
+  if (key === 'both' || key === 'mine') {
+    (state.shared ??= {})[value] = key === 'both';
+    await tgCall('answerCallbackQuery', { callback_query_id: cq.id });
+    return show(chat.id, sharingView(state, value));
+  }
   const template = key === 'tpl' && TEMPLATES.find(({ id }) => id === value);
   const starts = key === 'wiz' || template;
   const session = openSession(state, chat.id);
@@ -732,7 +852,23 @@ export async function handleMessage(state, msg) {
       : say(chatId, 'Не вдалося прочитати запрошення з конструктора. Спробуй створити його ще раз.');
   }
 
+  const voice = HEARS_VOICE && voiceOf(msg);
+  if (voice) {
+    const { message_id } = msg;
+    // Розшифровка триває секунди, і без реакції здається, що бот не почув
+    await tgCall('setMessageReaction', { chat_id: chatId, message_id, reaction: [{ type: 'emoji', emoji: '✍' }] });
+    const tell = (text, ...buttons) =>
+      say(chatId, text, {
+        reply_parameters: { message_id, allow_sending_without_reply: true },
+        reply_markup: { inline_keyboard: rows(buttons, 1) },
+      });
+    return transcribe(voice, tell, (text) => tell(text, SAVE_VOICE));
+  }
+
   const text = (msg.text || '').trim();
+  // Так Telegram відкриває бота кнопкою «Керувати ботом» угорі підключеного чату
+  const [, managed] = text.match(/^\/start bizChat(\d+)$/) ?? [];
+  if (managed) return show(chatId, sharingView(state, managed));
   if (text.startsWith('/notes') || text === NOTES_LABEL) return handleNotebook(state, chatId, ['all']);
   if (text.startsWith('/new') || text === NEW_INVITE_LABEL) return startWizard(state, chatId, msg.from);
 
@@ -773,13 +909,17 @@ function loadState() {
 }
 
 /** Збій не має ні зупиняти бота, ні виглядати як збережений запис */
-export async function handleUpdate(state, { message, callback_query }) {
+export async function handleUpdate(state, { message, callback_query, business_message, business_connection }) {
   try {
     if (callback_query) await handleCallback(state, callback_query);
     else if (message) await handleMessage(state, message);
+    else if (business_message) await handleChatMessage(state, business_message);
+    else if (business_connection) await handleConnection(business_connection);
   } catch (err) {
     log('[помилка обробки]', err);
-    await say((message ?? callback_query.message).chat.id, 'Щось зламалося, і цього я не зберіг. Спробуй ще раз.');
+    // У підключеному чаті про збої не пишемо: там їх прочитав би співрозмовник
+    const chat = (message ?? callback_query?.message)?.chat;
+    if (chat) await say(chat.id, 'Щось зламалося, і цього я не зберіг. Спробуй ще раз.');
   }
 }
 
@@ -794,7 +934,8 @@ async function main() {
   await tgCall('deleteWebhook');
   // Команди й конструктор у меню бачить лише власник
   await tgCall('deleteMyCommands');
-  await tgCall('setChatMenuButton', { menu_button: { type: 'default' } });
+  // «default» повернув би кнопку, задану в @BotFather, а без команд «commands» не показує нічого
+  await tgCall('setChatMenuButton', { menu_button: { type: 'commands' } });
   for (const chat_id of OWNER_IDS) {
     await tgCall('setMyCommands', {
       scope: { type: 'chat', chat_id },
@@ -812,12 +953,9 @@ async function main() {
   }
 
   const state = loadState();
+  const allowed_updates = ['message', 'callback_query', ...(HEARS_VOICE ? ['business_message', 'business_connection'] : [])];
   while (true) {
-    const { ok, result } = await tgCall(
-      'getUpdates',
-      { offset: state.offset, timeout: 25, allowed_updates: ['message', 'callback_query'] },
-      35_000,
-    );
+    const { ok, result } = await tgCall('getUpdates', { offset: state.offset, timeout: 25, allowed_updates }, 35_000);
     if (!ok) {
       await sleep(3000);
       continue;
