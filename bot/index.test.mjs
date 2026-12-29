@@ -218,6 +218,53 @@ test('/start пропонує продовжити незакінчене зап
   assert.equal(session(), undefined);
 });
 
+test('новорічна листівка: імʼя, слова — і посилання, яке сайт читає без втрат', async () => {
+  const words = 'Хай рік буде теплим 💛\n\nІ щоб <тихо> & спокійно!';
+  await say('/start');
+  await tap('🎄 Новорічна листівка');
+  assert.match(lastText(), /Крок 1 з 2 · Кому листівка\?/);
+  await say('<Оля>');
+  assert.match(lastText(), /Крок 2 з 2 · Що написати\?/);
+
+  // Задовгі слова не обрізаються мовчки, а смайлик — це один символ
+  await say('💛'.repeat(601));
+  assert.match(calls.at(-2).text, /не більше 600 символів, а тут 601/);
+  assert.equal(session().step, 'words');
+
+  // «Назад», кнопка давнього запрошення й /start нічого не гублять
+  await tap('← Назад');
+  assert.equal(session().step, 'who');
+  await tap('✓ <Оля>');
+  for (const data of ['done:plan', 'loc:park', 'keep:words', 'go:day']) await press(data);
+  assert.deepEqual(session().draft, { th: 'night', gr: '', r: '<Оля>' });
+  await say('/start');
+  assert.match(lastText(), /незакінчена листівка для: <b>&lt;Оля&gt;<\/b>/);
+  await tap('▶️ Продовжити');
+
+  // Telegram не прийняв повідомлення: набирати слова знову не треба
+  failSending = true;
+  await say(words);
+  failSending = false;
+  await say('/start');
+  await tap('▶️ Продовжити');
+  await tap('✓ Хай рік буде теплим 💛 І щоб <тихо> & спо');
+
+  const card = await lastInvite();
+  assert.deepEqual([card.recipientName, card.greeting, card.theme], ['<Оля>', words, 'night']);
+  assert.equal(session(), undefined);
+  const [clean, summary] = calls.slice(-2);
+  assert.equal(clean.reply_markup, undefined);
+  const { url } = summary.reply_markup.inline_keyboard[0][0].web_app;
+  assert.ok(url.startsWith('https://example.com/invite/card.html?d='));
+  assert.equal(clean.text, `Маю для тебе дещо новорічне 🎄\n\n<a href="${url}"><b>Відкрити листівку</b></a>`);
+
+  // У запрошенні слів листівки немає
+  await answer('wiz:start');
+  await press('keep:words');
+  await press('done:plan');
+  assert.equal((await lastInvite()).greeting, undefined);
+});
+
 test('чернетка попередньої версії бота починається заново', async () => {
   const old = { step: 'location', draft: { r: 'Оля', st: [['Їжа', [['🍕', 'Піца']]]] } };
   state.sessions[chat.id] = structuredClone(old);

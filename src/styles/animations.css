@@ -15,6 +15,15 @@
   }
 }
 
+@keyframes snowFall {
+  50% {
+    transform: translate(20px, 52vh);
+  }
+  100% {
+    transform: translate(-8px, 104vh);
+  }
+}
+
 @keyframes softPulse {
   0%,
   100% {

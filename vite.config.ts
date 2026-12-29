@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Readable } from 'node:stream';
 import react from '@vitejs/plugin-react';
-import { defineConfig, loadEnv, type Plugin } from 'vite';
+import { defineConfig, loadEnv, type Plugin, type Rollup } from 'vite';
 
 /**
  * У `npm run dev` на /api і /media відповідає той самий код, що й на Cloudflare: worker/index.ts.
@@ -51,4 +51,24 @@ function localWorker(): Plugin {
   };
 }
 
-export default defineConfig({ plugins: [react(), localWorker()] });
+/** card.html — та сама сторінка, але темна з першого кадру, а в чаті посилання виглядає листівкою, а не запрошенням */
+function cardPage(): Plugin {
+  return {
+    name: 'card-page',
+    enforce: 'post',
+    generateBundle(_, bundle) {
+      const { source } = bundle['index.html'] as Rollup.OutputAsset;
+      this.emitFile({
+        type: 'asset',
+        fileName: 'card.html',
+        source: String(source)
+          .replace('<html lang="uk">', '<html lang="uk" data-theme="night">')
+          .replace('#fff8fb', '#3a3a5e')
+          .replaceAll('Особливе запрошення 💌', 'Новорічна листівка 🎄')
+          .replaceAll('/og.png', '/og-card.png'),
+      });
+    },
+  };
+}
+
+export default defineConfig({ plugins: [react(), localWorker(), cardPage()] });

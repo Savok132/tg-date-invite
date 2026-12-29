@@ -1026,6 +1026,48 @@
   line-height: 1.45;
 }
 
+/* New Year card */
+.snow-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.snow-bg span {
+  position: absolute;
+  top: -12px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #fff;
+  opacity: 0.8;
+  animation: snowFall linear infinite;
+}
+
+/* Енергозбереження на телефоні теж вмикає цей режим, тож сніг завмирає, а не зникає */
+@media (prefers-reduced-motion: reduce) {
+  .snow-bg span {
+    animation-play-state: paused;
+  }
+}
+
+.card-title {
+  margin: -16px 0 0;
+  font-family: var(--font-script);
+  font-size: 2.7rem;
+  line-height: 1;
+  color: var(--accent-strong);
+}
+
+.card-words {
+  margin: 0;
+  font-weight: 600;
+  line-height: 1.55;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
 /* Soft floating hearts background */
 .floating-hearts-bg {
   position: absolute;

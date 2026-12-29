@@ -14,6 +14,7 @@ import {
   UNDO_MS,
 } from './lib/api';
 import { initTelegramApp } from './lib/telegram';
+import { CardViewer } from './components/CardViewer';
 import { CatsIllustration } from './components/CatsIllustration';
 import { PawPrint } from './components/CatSticker';
 import { Constructor } from './components/Constructor';
@@ -81,6 +82,7 @@ export function App() {
   };
 
   if (route === 'view') {
+    if (viewingInvite?.greeting) return <CardViewer invite={viewingInvite} />;
     if (viewingInvite) {
       return (
         <InviteViewer
@@ -105,7 +107,7 @@ export function App() {
         {loadingInvite ? (
           <>
             <Heart size={42} fill="currentColor" style={{ animation: 'heartBeat 1.2s infinite' }} />
-            <p style={{ fontWeight: 800, marginTop: 12 }}>Відкриваю запрошення…</p>
+            <p style={{ fontWeight: 800, marginTop: 12 }}>Відкриваю…</p>
           </>
         ) : (
           <>

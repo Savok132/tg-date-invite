@@ -46,11 +46,18 @@ const readyLink = async (p) => {
 };
 
 await step('картинка посилання: лежить на сайті, розмір і вага підходять месенджерам', () => {
-  const html = fs.readFileSync(path.join(dist, 'index.html'), 'utf8');
-  const [, file] = html.match(/og:image" content="https:\/\/[^"]+\/tg-date-invite\/([^"]+)"/);
-  const png = fs.readFileSync(path.join(dist, file));
-  assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1200, 630]);
-  assert.ok(png.length < 600_000, `${png.length} байтів`);
+  for (const [page, title, picture] of [
+    ['index.html', 'Особливе запрошення 💌', 'og.png'],
+    ['card.html', 'Новорічна листівка 🎄', 'og-card.png'],
+  ]) {
+    const html = fs.readFileSync(path.join(dist, page), 'utf8');
+    for (const tag of [`<title>${title}</title>`, `og:title" content="${title}"`]) assert.ok(html.includes(tag), tag);
+    const [, file] = html.match(/og:image" content="https:\/\/[^"]+\/tg-date-invite\/([^"]+)"/);
+    assert.equal(file, picture);
+    const png = fs.readFileSync(path.join(dist, file));
+    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1200, 630]);
+    assert.ok(png.length < 600_000, `${png.length} байтів`);
+  }
 });
 
 await step('телефон: від серця до відповіді без username', async () => {
@@ -353,6 +360,39 @@ await step('зіпсоване посилання: зрозуміле повід
   await p.waitText('Створи своє Telegram-запрошення');
   assert.equal(await p.evaluate('location.search'), '');
   await p.close();
+});
+
+const cardLink = (c, extra = '') => `${pages.base}card.html?d=${encodeCompact({ th: 'night', ...c })}${extra}`;
+await step('новорічна листівка: подарунок, а в ньому слова', async () => {
+  const gr = 'Хай рік буде теплим 💛\n\nІ щоб <тихо> & спокійно!';
+  const p = await chrome.newPage(cardLink({ r: 'Оля', gr }, '#tgWebAppVersion=8.0&tgWebAppPlatform=android'), { mobile: true });
+  await p.waitText('Для: Оля');
+  await sleep(600);
+  assert.doesNotMatch(await p.text(), /теплим/, 'слова не видно, поки подарунок закритий');
+  // Відʼємні затримки: сніг уже посеред екрана, а не чекає вгорі
+  assert.ok(await p.evaluate(`[...document.querySelectorAll('.snow-bg span')].filter((f) => f.getBoundingClientRect().top > innerHeight / 3).length > 8`));
+  await p.shot(path.join(shots, '21-gift.png'));
+  await p.tap('.intro-heart-btn');
+  await p.waitText('З Новим роком!');
+  await sleep(1200);
+  assert.equal(await p.evaluate('document.querySelector(".card-words").innerText'), gr);
+  await p.shot(path.join(shots, '22-greeting.png'));
+  await p.tap('Ще раз');
+  await p.waitText('Натисни на подарунок');
+  assert.deepEqual(p.logs, []);
+  await p.close();
+
+  // Без імені, з темним першим кадром і без руху, якщо людина його вимкнула
+  const calm = await chrome.newPage(cardLink({ gr }), { mobile: true });
+  await calm.waitText('Новорічна листівка');
+  assert.equal(await calm.evaluate('document.documentElement.dataset.theme'), 'night');
+  const top = () => calm.evaluate(`document.querySelector('.snow-bg span').getBoundingClientRect().top`);
+  await calm.s('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  await sleep(200);
+  const before = await top();
+  await sleep(400);
+  assert.equal(await top(), before, 'сніг завмер');
+  await calm.close();
 });
 
 await step('старе посилання з #data= відкривається', async () => {
@@ -720,6 +760,15 @@ for (const width of [320, 360, 390]) {
     await check(v, 'квиток');
     await v.shot(path.join(shots, `ticket-${width}.png`));
     await v.close();
+
+    // Найдовші слова, які приймає бот, ще й без жодного пробілу посередині
+    const gr = `${'Нехай усе буде добре. '.repeat(24)}\n${'довго'.repeat(14)}`;
+    const c = await chrome.newPage(cardLink({ r: 'Олександра-Катерина', gr }), { mobile: true, width, height: 740 });
+    await c.waitText('Натисни на подарунок'); await check(c, 'подарунок');
+    await c.tap('.intro-heart-btn'); await c.waitText('З Новим роком!'); await check(c, 'листівка');
+    await c.shot(path.join(shots, `card-${width}.png`));
+    await c.tap('Ще раз'); await c.waitText('Натисни на подарунок');
+    await c.close();
     assert.deepEqual(found, []);
   });
 }
