@@ -1211,10 +1211,10 @@ g + g > .card-eyes {
   color: #c8344c;
 }
 
-/* Імʼя більше за заголовок, а довге меншає, щоб лишитися в одному рядку */
+/* Імʼя більше за заголовок, а довге меншає, щоб лишитися в одному рядку, і лише найдовше переноситься */
 .card-sheet h1 span {
   display: block;
-  font-size: min(1.9em, calc(13em / var(--n)));
+  font-size: clamp(0.8em, calc(13em / var(--n)), 1.9em);
   overflow-wrap: anywhere;
 }
 
