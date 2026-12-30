@@ -127,6 +127,13 @@
   --on-bg-accent: #ffd3e4;
 }
 
+/* Новорічна листівка: зимовий вечір і світло з вікна. У списку тем її немає */
+[data-theme='card'] {
+  --accent-strong: #ffdf9c;
+  --bg-top: #0d2c2c;
+  --bg-bottom: #17493f;
+}
+
 *,
 *::before,
 *::after {

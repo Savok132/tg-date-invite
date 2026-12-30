@@ -114,16 +114,7 @@ const star = (x: number, y: number, r: number) => (
   <path d={`M${x} ${y - r}Q${x} ${y} ${x + r} ${y} ${x} ${y} ${x} ${y + r} ${x} ${y} ${x - r} ${y} ${x} ${y} ${x} ${y - r}Z`} fill={HONEY} />
 );
 
-/** Новорічна шапка на голові котика */
-const hat = (
-  <>
-    <path d="M-25-20C-22-50 14-58 37-34L25-20Z" fill={ROSE} />
-    <rect x="-30" y="-27" width="60" height="12" rx="6" fill="#fff" stroke="#f0d5de" strokeWidth="2" />
-    <circle cx="39" cy="-32" r="8" fill="#fff" stroke="#f0d5de" strokeWidth="2" />
-  </>
-);
-
-/** Ключі — id з STICKERS (lib/library.ts). Ще є intro — серце першого екрана в кольорах теми, і newyear — для листівки */
+/** Ключі — id з STICKERS (lib/library.ts), а intro — серце першого екрана в кольорах теми */
 const ART: Record<string, ReactNode> = {
   intro: (
     <>
@@ -299,31 +290,14 @@ const ART: Record<string, ReactNode> = {
   xmas: (
     <>
       <Cat />
-      {hat}
+      <path d="M-25-20C-22-50 14-58 37-34L25-20Z" fill={ROSE} />
+      <rect x="-30" y="-27" width="60" height="12" rx="6" fill="#fff" stroke="#f0d5de" strokeWidth="2" />
+      <circle cx="39" cy="-32" r="8" fill="#fff" stroke="#f0d5de" strokeWidth="2" />
       <rect x="-17" y="38" width="40" height="30" rx="4" fill={MINT} stroke={LEAF} strokeWidth="2" />
       <rect x="-21" y="31" width="48" height="11" rx="4" fill={MINT} stroke={LEAF} strokeWidth="2" />
       <path d="M-.5 31h7v37h-7Z" fill={ROSE} />
       <path d="M3 31c-4-9-15-9-14-3 1 4 9 4 14 3 5 1 13 1 14-3 1-6-10-6-14 3Z" fill={ROSE} />
       <Paws at={[[-20, 52], [26, 52]]} />
-    </>
-  ),
-  newyear: (
-    <>
-      {/* Шапки віддзеркалені, щоб помпони дивились назовні, а не стукались посередині */}
-      <g transform="translate(-23 6) rotate(5) scale(.74)">
-        <Cat mood="happy" />
-        <g transform="scale(-1 1)">{hat}</g>
-      </g>
-      <g transform="translate(23 6) rotate(-5) scale(-.74 .74)">
-        <Cat coat="white" mood="happy" />
-        <g transform="scale(-1 1)">{hat}</g>
-      </g>
-      {/* Серце закриває вушка, які стикаються між шапками */}
-      <HeartShape y={-20} size={29} fill="#fff" />
-      <HeartShape y={-20} size={21} fill={ROSE} />
-      {snowflake(-23, -45)}
-      {snowflake(0, -51)}
-      {snowflake(23, -45)}
     </>
   ),
   birthday: (

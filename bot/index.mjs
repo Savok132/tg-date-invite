@@ -45,7 +45,7 @@ function newDraft(user, template) {
 }
 
 /** Новорічна листівка: людина додає імʼя і слова, решту малює сайт */
-const newCard = () => ({ th: 'night', gr: '' });
+const newCard = () => ({ gr: '' });
 const isCard = ({ gr }) => gr !== undefined;
 
 /** Етап із готового набору: перші варіанти, як на сайті, смайлики зі словника */

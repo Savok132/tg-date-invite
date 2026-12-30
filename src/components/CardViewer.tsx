@@ -1,54 +1,50 @@
 import { useState } from 'react';
-import { RotateCcw } from 'lucide-react';
+import { Lightbulb, RotateCcw } from 'lucide-react';
 import type { InviteConfig } from '../types/invite';
 import { hapticSuccess } from '../lib/telegram';
 import { SnowBg } from './Backgrounds';
-import { CatSticker } from './CatSticker';
-import { HeartBurst, type BurstEvent } from './HeartBurst';
+import { CardScene } from './CardScene';
 
-/** Новорічна листівка: котик тримає подарунок, а в подарунку — слова того, хто її надіслав */
+/** Новорічна листівка: темне вікно, у ньому блимають очі. Увімкнеш світло — і з-під підвіконня розгорнуться слова */
 export function CardViewer({ invite }: { invite: InviteConfig }) {
-  const [opened, setOpened] = useState(false);
-  const [burst, setBurst] = useState<BurstEvent | null>(null);
+  const [lit, setLit] = useState(false);
 
   return (
-    <div className="viewer-fullscreen" data-theme={invite.theme}>
+    <div className="card-page" data-theme="card" data-lit={lit || undefined}>
       <SnowBg />
-      <HeartBurst event={burst} />
-      {opened ? (
-        <div className="viewer-stage">
-          <div className="viewer-card">
-            <CatSticker id="newyear" size={200} />
-            <h1 className="card-title">З Новим роком!</h1>
-            <p className="card-words">{invite.greeting}</p>
-            <button type="button" className="back-link" onClick={() => setOpened(false)}>
-              <RotateCcw size={15} />
-              Ще раз
-            </button>
+      <div className="card-column">
+        <CardScene />
+        <div className="card-sheet" aria-live="polite">
+          <div>
+            {lit && (
+              <>
+                <h1>З Новим роком!</h1>
+                <p className="card-words">{invite.greeting}</p>
+                <button type="button" className="back-link" onClick={() => setLit(false)}>
+                  <RotateCcw size={15} />
+                  Ще раз
+                </button>
+              </>
+            )}
           </div>
         </div>
-      ) : (
-        <div className="intro-screen">
-          <div className="intro-content">
-            <span className="intro-badge">
-              {invite.recipientName ? `Для: ${invite.recipientName}` : 'Новорічна листівка'}
+        {!lit && (
+          <button
+            type="button"
+            className="card-switch"
+            onClick={() => {
+              hapticSuccess();
+              setLit(true);
+            }}
+          >
+            {invite.recipientName ? `Для: ${invite.recipientName}` : 'Новорічна листівка'}
+            <span>
+              <Lightbulb size={20} />
+              Увімкни світло
             </span>
-            <button
-              type="button"
-              className="intro-heart-btn"
-              aria-label="Відкрити листівку"
-              onClick={(e) => {
-                hapticSuccess();
-                setBurst({ id: Date.now(), x: e.clientX, y: e.clientY });
-                window.setTimeout(() => setOpened(true), 220);
-              }}
-            >
-              <CatSticker id="xmas" size={262} />
-            </button>
-            <p className="intro-hint">Натисни на подарунок</p>
-          </div>
-        </div>
-      )}
+          </button>
+        )}
+      </div>
     </div>
   );
 }

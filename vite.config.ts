@@ -62,8 +62,9 @@ function cardPage(): Plugin {
         type: 'asset',
         fileName: 'card.html',
         source: String(source)
-          .replace('<html lang="uk">', '<html lang="uk" data-theme="night">')
-          .replace('#fff8fb', '#3a3a5e')
+          .replace('<html lang="uk">', '<html lang="uk" data-theme="card">')
+          .replace('#fff8fb', '#0d2c2c')
+          .replace(/family=Caveat[^"]+&display/, 'family=Arsenal:wght@400;700&family=Vollkorn:wght@900&display')
           .replaceAll('Особливе запрошення 💌', 'Новорічна листівка 🎄')
           .replaceAll('/og.png', '/og-card.png'),
       });

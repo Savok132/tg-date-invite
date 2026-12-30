@@ -236,7 +236,7 @@ test('новорічна листівка: імʼя, слова — і поси�
   assert.equal(session().step, 'who');
   await tap('✓ <Оля>');
   for (const data of ['done:plan', 'loc:park', 'keep:words', 'go:day']) await press(data);
-  assert.deepEqual(session().draft, { th: 'night', gr: '', r: '<Оля>' });
+  assert.deepEqual(session().draft, { gr: '', r: '<Оля>' });
   await say('/start');
   assert.match(lastText(), /незакінчена листівка для: <b>&lt;Оля&gt;<\/b>/);
   await tap('▶️ Продовжити');
@@ -250,7 +250,7 @@ test('новорічна листівка: імʼя, слова — і поси�
   await tap('✓ Хай рік буде теплим 💛 І щоб <тихо> & спо');
 
   const card = await lastInvite();
-  assert.deepEqual([card.recipientName, card.greeting, card.theme], ['<Оля>', words, 'night']);
+  assert.deepEqual([card.recipientName, card.greeting], ['<Оля>', words]);
   assert.equal(session(), undefined);
   const [clean, summary] = calls.slice(-2);
   assert.equal(clean.reply_markup, undefined);
