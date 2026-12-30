@@ -365,7 +365,9 @@ await step('зіпсоване посилання: зрозуміле повід
 const cardLink = (c, extra = '') => `${pages.base}card.html?d=${encodeCompact(c)}${extra}`;
 const dusk = (p) => p.evaluate("getComputedStyle(document.querySelector('.card-dusk')).opacity");
 await step('новорічна листівка: темне вікно, світло, слова', async () => {
-  const gr = 'Хай рік буде теплим 💛\n\nІ щоб <тихо> & спокійно!';
+  const gr = 'Олю, хай рік буде теплим 💛\n\nІ щоб <тихо> & спокійно!';
+  const title = (page) => page.evaluate('document.querySelector(".card-sheet h1").innerText');
+  const words = (page) => page.evaluate('document.querySelector(".card-words").innerText');
   const p = await chrome.newPage(cardLink({ r: 'Оля', gr }, '#tgWebAppVersion=8.0&tgWebAppPlatform=android'), { mobile: true });
   await p.waitText('Для: Оля');
   await sleep(600);
@@ -375,10 +377,11 @@ await step('новорічна листівка: темне вікно, світ
   await p.shot(path.join(shots, '21-dark-window.png'));
   // Світло вмикається дотиком будь-де, а не лише на кнопці
   await p.tapAt({ x: 60, y: 60 });
-  await p.waitText('З Новим роком!');
+  await p.waitText('З Новим роком');
   await sleep(2600);
   assert.equal(await dusk(p), '0', 'світло горить');
-  assert.equal(await p.evaluate('document.querySelector(".card-words").innerText'), gr);
+  assert.match(await title(p), /^З Новим роком,\s+Олю!$/);
+  assert.equal(await words(p), gr.replace('Олю, х', 'Х'), 'імʼя не повторюється');
   await p.shot(path.join(shots, '22-greeting.png'));
   await p.tap('Ще раз');
   await p.waitText('Увімкни світло');
@@ -399,6 +402,7 @@ await step('новорічна листівка: темне вікно, світ
   await calm.tap('.card-switch');
   await calm.waitText('З Новим роком!');
   assert.equal(await dusk(calm), '0', 'світло без блимання');
+  assert.equal(await words(calm), gr);
   await calm.close();
 });
 
@@ -769,10 +773,10 @@ for (const width of [320, 360, 390]) {
     await v.close();
 
     // Найдовші слова, які приймає бот, ще й без жодного пробілу посередині
-    const gr = `${'Нехай усе буде добре. '.repeat(24)}\n${'довго'.repeat(14)}`;
+    const gr = `Олександра-Катерина, ${'нехай усе буде добре. '.repeat(23)}\n${'довго'.repeat(14)}`;
     const c = await chrome.newPage(cardLink({ r: 'Олександра-Катерина', gr }), { mobile: true, width, height: 740 });
     await c.waitText('Увімкни світло'); await check(c, 'темне вікно');
-    await c.tap('.card-switch'); await c.waitText('З Новим роком!'); await sleep(1800); await check(c, 'листівка');
+    await c.tap('.card-switch'); await c.waitText('З Новим роком'); await sleep(1800); await check(c, 'листівка');
     await c.shot(path.join(shots, `card-${width}.png`));
     await c.tap('Ще раз'); await c.waitText('Увімкни світло');
     await c.close();

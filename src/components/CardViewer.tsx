@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useState, type CSSProperties } from 'react';
 import { Lightbulb, RotateCcw } from 'lucide-react';
 import type { InviteConfig } from '../types/invite';
+import { splitAddress } from '../lib/greeting';
 import { hapticSuccess } from '../lib/telegram';
 import { SnowBg } from './Backgrounds';
 import { CardScene } from './CardScene';
@@ -8,6 +9,7 @@ import { CardScene } from './CardScene';
 /** Новорічна листівка: темне вікно, у ньому блимають очі. Увімкнеш світло — і з-під підвіконня розгорнуться слова */
 export function CardViewer({ invite }: { invite: InviteConfig }) {
   const [lit, setLit] = useState(false);
+  const { to, words } = splitAddress(invite.greeting ?? '', invite.recipientName);
 
   return (
     <div className="card-page" data-theme="card" data-lit={lit || undefined}>
@@ -18,8 +20,11 @@ export function CardViewer({ invite }: { invite: InviteConfig }) {
           <div>
             {lit && (
               <>
-                <h1>З Новим роком!</h1>
-                <p className="card-words">{invite.greeting}</p>
+                <h1>
+                  {to ? 'З Новим роком, ' : 'З Новим роком!'}
+                  {to && <span style={{ '--n': to.length + 1 } as CSSProperties}>{to}!</span>}
+                </h1>
+                <p className="card-words">{words}</p>
                 <button type="button" className="back-link" onClick={() => setLit(false)}>
                   <RotateCcw size={15} />
                   Ще раз

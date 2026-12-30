@@ -1,0 +1,25 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { splitAddress } from './greeting.ts';
+
+test('звертання на початку привітання йде в заголовок', () => {
+  for (const [greeting, name, to, words] of [
+    ['Олю, дякую за рік!\n\nДо зустрічі', 'Оля', 'Олю', 'Дякую за рік!\n\nДо зустрічі'],
+    ['Олеже!!\nЩастя', 'Олег ', 'Олеже', 'Щастя'],
+    ['Вікусю\n🎄 тепла', 'Віка', 'Вікусю', '🎄 тепла'],
+  ]) {
+    assert.deepEqual(splitAddress(greeting, name), { to, words });
+  }
+});
+
+test('без звертання привітання лишається як є', () => {
+  for (const [greeting, name] of [
+    ['Вітаю, Віко! Щастя', 'Віка'],
+    ['Олю дуже люблять, правда', 'Оля'],
+    ['Олю, щастя', ''],
+    ['Олю!', 'Оля'],
+    ['Ох, оце був рік', 'О'],
+  ]) {
+    assert.deepEqual(splitAddress(greeting, name), { to: '', words: greeting });
+  }
+});
