@@ -1,6 +1,20 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { splitAddress } from './greeting.ts';
+import { splitAddress, splitTail } from './greeting.ts';
+
+test('смайлики в кінці короткого рядка відділяються від слів', () => {
+  for (const [text, tail] of [
+    ['До зустрічі!', ' 🎄'],
+    ['Обіймаю', ' ❤️‍🔥'],
+    ['Усе буде', ' 🇺🇦'],
+    ['Хай рік буде теплим і спокійним 💛', ''],
+    ['🎄🎄', ''],
+    ['Іван', ''],
+    ['', ''],
+  ]) {
+    assert.deepEqual(splitTail(text + tail), [text, tail]);
+  }
+});
 
 test('звертання на початку привітання йде в заголовок', () => {
   for (const [greeting, name, to, words] of [

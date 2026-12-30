@@ -1,7 +1,7 @@
-import { useState, type CSSProperties } from 'react';
+import { Fragment, useState, type CSSProperties } from 'react';
 import { Lightbulb, RotateCcw } from 'lucide-react';
 import type { InviteConfig } from '../types/invite';
-import { splitAddress } from '../lib/greeting';
+import { splitAddress, splitTail } from '../lib/greeting';
 import { hapticSuccess } from '../lib/telegram';
 import { SnowBg } from './Backgrounds';
 import { CardScene } from './CardScene';
@@ -24,7 +24,18 @@ export function CardViewer({ invite }: { invite: InviteConfig }) {
                   {to ? 'З Новим роком, ' : 'З Новим роком!'}
                   {to && <span style={{ '--n': to.length + 1 } as CSSProperties}>{to}!</span>}
                 </h1>
-                <p className="card-words">{words}</p>
+                <p className="card-words">
+                  {words.split('\n').map((line, i) => {
+                    const [text, tail] = splitTail(line);
+                    return (
+                      <Fragment key={i}>
+                        {i > 0 && '\n'}
+                        {text}
+                        {tail && <span>{tail}</span>}
+                      </Fragment>
+                    );
+                  })}
+                </p>
                 <button type="button" className="back-link" onClick={() => setLit(false)}>
                   <RotateCcw size={15} />
                   Ще раз

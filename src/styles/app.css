@@ -1226,6 +1226,13 @@ g + g > .card-eyes {
   overflow-wrap: anywhere;
 }
 
+/* Смайлик звисає праворуч, а самі слова стоять рівно посередині */
+.card-words span {
+  display: inline-block;
+  width: 0;
+  white-space: pre;
+}
+
 .card-sheet .back-link {
   margin: 14px 0 6px;
   font-size: 0.95rem;

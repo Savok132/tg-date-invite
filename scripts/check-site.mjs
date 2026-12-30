@@ -382,6 +382,14 @@ await step('новорічна листівка: темне вікно, світ
   assert.equal(await dusk(p), '0', 'світло горить');
   assert.match(await title(p), /^З Новим роком,\s+Олю!$/);
   assert.equal(await words(p), gr.replace('Олю, х', 'Х'), 'імʼя не повторюється');
+  const shift = await p.evaluate(`(() => {
+    const box = document.querySelector('.card-words');
+    const line = document.createRange();
+    line.selectNodeContents(box.firstChild);
+    const [a, b] = [line, box].map((r) => r.getBoundingClientRect());
+    return Math.abs(a.left + a.right - b.left - b.right) / 2;
+  })()`);
+  assert.ok(shift < 1, `смайлик зсунув слова з середини на ${shift} px`);
   await p.shot(path.join(shots, '22-greeting.png'));
   await p.tap('Ще раз');
   await p.waitText('Увімкни світло');
