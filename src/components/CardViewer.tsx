@@ -53,7 +53,6 @@ export function CardViewer({ invite }: { invite: InviteConfig }) {
               setLit(true);
             }}
           >
-            {invite.recipientName ? `Для: ${invite.recipientName}` : 'Новорічна листівка'}
             <span>
               <Lightbulb size={20} />
               Увімкни світло

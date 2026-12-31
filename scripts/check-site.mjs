@@ -369,9 +369,9 @@ await step('новорічна листівка: темне вікно, світ
   const title = (page) => page.evaluate('document.querySelector(".card-sheet h1").innerText');
   const words = (page) => page.evaluate('document.querySelector(".card-words").innerText');
   const p = await chrome.newPage(cardLink({ r: 'Оля', gr }, '#tgWebAppVersion=8.0&tgWebAppPlatform=android'), { mobile: true });
-  await p.waitText('Для: Оля');
+  await p.waitText('Увімкни світло');
   await sleep(600);
-  assert.doesNotMatch(await p.text(), /теплим/, 'слів не видно, поки у вікні темно');
+  assert.equal((await p.text()).trim(), 'Увімкни світло', 'поки у вікні темно, не видно ні імені, ні слів');
   // Відʼємні затримки: сніг уже посеред екрана, а не чекає вгорі
   assert.ok(await p.evaluate(`[...document.querySelectorAll('.snow-bg span')].filter((f) => f.getBoundingClientRect().top > innerHeight / 3).length > 8`));
   await p.shot(path.join(shots, '21-dark-window.png'));
@@ -399,7 +399,7 @@ await step('новорічна листівка: темне вікно, світ
 
   // Без імені, з темним першим кадром і без руху, якщо людина його вимкнула
   const calm = await chrome.newPage(cardLink({ gr }), { mobile: true });
-  await calm.waitText('Новорічна листівка');
+  await calm.waitText('Увімкни світло');
   assert.equal(await calm.evaluate('document.documentElement.dataset.theme'), 'card');
   const top = () => calm.evaluate(`document.querySelector('.snow-bg span').getBoundingClientRect().top`);
   await calm.s('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
