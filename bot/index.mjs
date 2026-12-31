@@ -28,6 +28,9 @@ const HEARS_VOICE = Boolean(process.env.VOICE_PYTHON && process.env.VOICE_MODEL)
 const NOTES_LABEL = '📒 Блокнот';
 const NEW_INVITE_LABEL = '✨ Нове запрошення в боті';
 const INVITE_TEXT = 'Маю для тебе особливе запрошення 💌';
+const CARD_TEXT = 'Маю для тебе дещо новорічне 🎄';
+/** Слова їдуть у самому посиланні, тож воно довшає разом із ними */
+const MAX_WORDS = 600;
 
 // ---------- Дані запрошення (той самий компактний формат, що в src/lib/codec.ts) ----------
 
@@ -40,6 +43,10 @@ function newDraft(user, template) {
   // Місце з шаблону лише підказуємо кнопкою: саме воно в запрошення не потрапить
   return { ...draft, dt: undefined, tm: undefined, ...(template ? {} : { lo: undefined, le: undefined }) };
 }
+
+/** Новорічна листівка: людина додає імʼя і слова, решту малює сайт */
+const newCard = () => ({ gr: '' });
+const isCard = ({ gr }) => gr !== undefined;
 
 /** Етап із готового набору: перші варіанти, як на сайті, смайлики зі словника */
 const stageFrom = ({ title, options }) => [
@@ -198,6 +205,7 @@ const mainMenu = () => [
   ].join('\n'),
   [
     [primary(btn('✨ Створити запрошення', 'wiz:start'))],
+    [btn('🎄 Новорічна листівка', 'card:start')],
     ...pairs('tpl', TEMPLATES),
     [{ text: '🎨 Відкрити конструктор', web_app: { url: APP_URL } }],
   ],
@@ -475,17 +483,18 @@ const sharingView = (state, id) =>
       ]
     : ['Текст голосових із цього чату приходить сюди. Бачиш його лише ти.', [[btn(SHARE_LABEL, `both:${id}`)]]];
 
+/** Власне голосове текстом потрібне лише співрозмовнику, тож без дозволу показувати обом бот його пропускає */
+const isWanted = (state, msg) => voiceOf(msg) && (msg.from.id === msg.chat.id || state.shared?.[msg.chat.id]);
+
 /** Чат, до якого власник підключив бота. Звідти беремо лише голосові, решту не читаємо */
 async function handleChatMessage(state, msg) {
+  if (!isWanted(state, msg)) return;
   const voice = voiceOf(msg);
-  if (!voice) return;
   const { business_connection_id, chat, from, message_id } = msg;
   const { result } = await tgCall('getBusinessConnection', { business_connection_id });
   // Підключити бота до свого акаунта може будь-хто
   if (!isOwner(result?.user)) return;
   const isShared = () => state.shared?.[chat.id];
-  // Власне голосове текстом потрібне лише співрозмовнику
-  if (from.id === result.user.id && !isShared()) return;
 
   const sent = new Date(msg.date * 1000).toLocaleString('uk', {
     day: '2-digit',
@@ -510,19 +519,41 @@ async function handleChatMessage(state, msg) {
     if (shown.ok) return;
     await tell(text, SAVE_VOICE);
     return tell(
-      '⚠️ У сам чат цей текст не потрапив. Перевір, чи дозволено мені відповідати: Налаштування → Автоматизація чатів. А якщо співрозмовник мовчить понад добу, Telegram мене туди не пускає.',
+      '⚠️ У сам чат цей текст не потрапив. Перевір, чи дозволено мені відповідати: Налаштування → Акаунт → Автоматизація чатів. А якщо співрозмовник мовчить понад добу, Telegram мене туди не пускає.',
     );
   });
+}
+
+const missed = new Map();
+
+/**
+ * Після вимкнення Telegram віддає все, що накопичилося, разом. Щоб не засипати діалог текстом, бот бере з кожного чату
+ * лише два останні голосові, тому такі чекають на решту. `true`, якщо `update` відкладено.
+ */
+export function postpone(state, update) {
+  const msg = update.business_message;
+  // Коли бот увімкнений, голосове приходить за секунду
+  if (!msg || !isWanted(state, msg) || Date.now() / 1000 - msg.date < 120) return false;
+  const chat = `${msg.business_connection_id} ${msg.chat.id}`;
+  missed.set(chat, [...(missed.get(chat) ?? []), update].slice(-2));
+  return true;
+}
+
+export async function handleMissed(state) {
+  const updates = [...missed.values()].flat();
+  missed.clear();
+  for (const update of updates) await handleUpdate(state, update);
 }
 
 /** Інакше не видно, чи вдалося підключити: перше голосове може прийти й завтра */
 async function handleConnection({ user, user_chat_id, is_enabled, rights }) {
   if (!isOwner(user) || !is_enabled) return;
   const lines = [
-    `✅ Підключено. Текст першого голосового з кожного чату прийде сюди, з кнопкою «${SHARE_LABEL}». Натисни її, і далі текст буде прямо в тому чаті.`,
+    `✅ Підключено. Кнопка «${SHARE_LABEL}» прийде сюди разом із текстом першого голосового. Натисни її, і далі текст буде прямо в тому чаті.`,
+    'Щоб не чекати, відкрий той чат, натисни вгорі на значок налаштувань поруч із моїм імʼям і вибери «Керувати ботом».',
   ];
   // Цей дозвіл Telegram сам не вмикає
-  if (!rights?.can_reply) lines.push('⚠️ Щоб я міг там писати, увімкни мені в «Автоматизації чатів» дозвіл відповідати.');
+  if (!rights?.can_reply) lines.push('⚠️ Щоб я міг там писати, увімкни мені в «Автоматизації чатів» дозвіл «Відповідати».');
   return say(user_chat_id, lines.join('\n\n'));
 }
 
@@ -530,6 +561,8 @@ async function handleConnection({ user, user_chat_id, is_enabled, rights }) {
 
 /** Назви не збігаються з кроками попередньої версії бота: її чернетки сюди не підходять */
 const STEPS = ['who', 'day', 'hour', 'place', 'plan'];
+/** Програма шаблону вже готова, а листівці потрібні лише імʼя і слова */
+const stepsOf = ({ draft, quick }) => (isCard(draft) ? ['who', 'words'] : quick ? STEPS.slice(0, -1) : STEPS);
 
 const HOURS = [
   '11:00', '12:00', '14:00', '15:00', '16:00', '17:00', '18:00', '18:30', '19:00', '19:30', '20:00', '21:00',
@@ -551,6 +584,7 @@ const inPlan = ({ st }, { title }) => st.some(([name]) => name === title);
 /** Уже дана відповідь. Порожньо — питання ще чекає, зокрема коли обрана дата минула */
 const ANSWERS = {
   who: ({ r }) => r,
+  words: ({ gr }) => gr?.replace(/\s+/g, ' '),
   day: ({ dt }) => dt >= futureDateIso(0) && formatTicketDate(dt),
   hour: ({ tm }) => tm,
   place: ({ le, lo }) => lo && `${le} ${lo}`,
@@ -558,11 +592,17 @@ const ANSWERS = {
 
 /** Крок → [номер, питання, підказка, кнопки] */
 const PROMPTS = {
-  who: () => [
+  who: (draft) => [
     1,
-    'Кого запрошуєш?',
+    isCard(draft) ? 'Кому листівка?' : 'Кого запрошуєш?',
     'Напиши імʼя, наприклад: <i>Оля</i>.',
     [[btn('Без імені ⏭️', 'skip:who')]],
+  ],
+  words: () => [
+    2,
+    'Що написати?',
+    `Напиши привітання одним повідомленням, до ${MAX_WORDS} символів. Заголовок «З Новим роком!» на листівці вже є.`,
+    [],
   ],
   day: ({ dt }) => {
     const buttons = Array.from({ length: 8 }, (_, days) => {
@@ -619,12 +659,13 @@ function ask(chatId, session, message_id) {
   session.asked = Date.now();
   const [number, question, hint, buttons] = PROMPTS[step](draft);
   const answer = ANSWERS[step]?.(draft);
-  const text = `<b>Крок ${number} з ${quick ? 3 : 4} · ${question}</b>\n${hint}`;
+  const text = `<b>Крок ${number} з ${isCard(draft) ? 2 : quick ? 3 : 4} · ${question}</b>\n${hint}`;
+  const steps = stepsOf(session);
   const keyboard = [
     // Після «Назад» відповідь не треба набирати знову
     ...(answer ? [[btn(`✓ ${cut(answer, 40)}`, `keep:${step}`)]] : []),
     ...buttons,
-    [btn('← Назад', `go:${STEPS[STEPS.indexOf(step) - 1] ?? 'menu'}`)],
+    [btn('← Назад', `go:${steps[steps.indexOf(step) - 1] ?? 'menu'}`)],
   ];
   return show(chatId, [text, keyboard], message_id);
 }
@@ -632,36 +673,61 @@ function ask(chatId, session, message_id) {
 /** Незакінчене запрошення. Чернетку з кроком, якого вже немає, продовжити не можна */
 function openSession(state, chatId) {
   const session = state.sessions[chatId];
-  if (!session || STEPS.includes(session.step)) return session;
+  if (!session || stepsOf(session).includes(session.step)) return session;
   log(`[чернетка] невідомий крок «${session.step}», починаємо заново`);
   delete state.sessions[chatId];
   return undefined;
 }
 
-function startWizard(state, chatId, user, template) {
-  const session = { step: 'who', draft: newDraft(user, template), quick: Boolean(template) };
+function startWizard(state, chatId, draft, quick = false) {
+  const session = { step: 'who', draft, quick };
   state.sessions[chatId] = session;
   return ask(chatId, session);
 }
 
 /** Після відповіді на крок `answered` — наступне питання, а після останнього — готове запрошення */
 function proceed(state, chatId, session, answered, message_id) {
-  const next = STEPS[STEPS.indexOf(answered) + 1];
-  // Програма шаблону вже готова
-  if (!next || (session.quick && next === 'plan')) return finishWizard(state, chatId, session);
+  const steps = stepsOf(session);
+  const next = steps[steps.indexOf(answered) + 1];
+  if (!next) return finishWizard(state, chatId, session);
   session.step = next;
   return ask(chatId, session, message_id);
+}
+
+/** Окремо й без пояснень, щоб це повідомлення можна було просто переслати */
+async function sendLink(chatId, url, text, label) {
+  const sent = await say(chatId, `${text}\n\n<a href="${url}"><b>${label}</b></a>`);
+  // Якщо Telegram не прийняв оформлене повідомлення, віддаємо хоча б саме посилання
+  return sent.ok ? sent : tgCall('sendMessage', { chat_id: chatId, text: url });
+}
+
+async function sendFinishedCard(chatId, card) {
+  const url = `${APP_URL}/card.html?d=${encodeCompact(card)}`;
+  const sent = await sendLink(chatId, url, CARD_TEXT, 'Відкрити листівку');
+  if (!sent.ok) return sent;
+  await say(
+    chatId,
+    [
+      '🎉 <b>Листівка готова!</b>',
+      'Подивись, чи все гаразд, і перешли повідомлення вище. Щоб воно прийшло рівно опівночі, затисни кнопку надсилання й обери «Надіслати пізніше».',
+    ].join('\n'),
+    {
+      reply_markup: {
+        inline_keyboard: [
+          [primary({ text: '👀 Подивитись', web_app: { url } })],
+          [btn('✏️ Написати інакше', 'card:start')],
+        ],
+      },
+    },
+  );
+  return sent;
 }
 
 async function sendFinishedInvite(chatId, compact) {
   const code = encodeCompact(compact);
   // ?d=, а не #hash: Telegram web_app перезаписує хеш своїм #tgWebAppData=...
   const webUrl = `${APP_URL}/?d=${code}`;
-
-  // Окремо й без пояснень, щоб це повідомлення можна було просто переслати
-  let sent = await say(chatId, `${INVITE_TEXT}\n\n<a href="${webUrl}"><b>Відкрити запрошення</b></a>`);
-  // Якщо Telegram не прийняв оформлене повідомлення, віддаємо хоча б саме посилання
-  if (!sent.ok) sent = await tgCall('sendMessage', { chat_id: chatId, text: webUrl });
+  const sent = await sendLink(chatId, webUrl, INVITE_TEXT, 'Відкрити запрошення');
   if (!sent.ok) return sent;
 
   const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(webUrl)}&text=${encodeURIComponent(INVITE_TEXT)}`;
@@ -702,13 +768,14 @@ async function sendFinishedInvite(chatId, compact) {
 
 /** Чернетку видаляємо лише після вдалої відправки: збій мережі не має зʼїсти зібране запрошення */
 async function finishWizard(state, chatId, session) {
+  const { draft } = session;
   // Кнопка з давнього повідомлення могла перескочити питання, а дата відкладеного запрошення — минути
-  const missing = ['day', 'hour', 'place'].find((step) => !ANSWERS[step](session.draft));
+  const missing = !isCard(draft) && ['day', 'hour', 'place'].find((step) => !ANSWERS[step](draft));
   if (missing) {
     session.step = missing;
     return ask(chatId, session);
   }
-  const sent = await sendFinishedInvite(chatId, session.draft);
+  const sent = await (isCard(draft) ? sendFinishedCard : sendFinishedInvite)(chatId, draft);
   if (sent.ok) delete state.sessions[chatId];
 }
 
@@ -726,17 +793,19 @@ export async function handleCallback(state, cq) {
     return show(chat.id, sharingView(state, value));
   }
   const template = key === 'tpl' && TEMPLATES.find(({ id }) => id === value);
-  const starts = key === 'wiz' || template;
+  const starts = key === 'wiz' || key === 'card' || template;
   const session = openSession(state, chat.id);
   await tgCall('answerCallbackQuery', {
     callback_query_id: cq.id,
     // Так буває, коли «Готово» натиснули двічі або кнопка лишилася від давнього запрошення
     text: starts || session ? undefined : 'Ця кнопка вже не діє. Нове запрошення: /new',
   });
-  if (starts) return startWizard(state, chat.id, cq.from, template);
+  if (starts) return startWizard(state, chat.id, key === 'card' ? newCard() : newDraft(cq.from, template), Boolean(template));
   if (!session) return;
 
   const { draft } = session;
+  // Дата, місце й програма бувають лише в запрошення: такі кнопки лишились від давнього
+  if (isCard(draft) && !['go', 'keep', 'skip'].includes(key)) return ask(chat.id, session, message_id);
   const next = (answered) => proceed(state, chat.id, session, answered, message_id);
 
   // Кнопка зі старого повідомлення може вести туди, чого вже немає: тоді крок лише повториться
@@ -746,7 +815,7 @@ export async function handleCallback(state, cq) {
         delete state.sessions[chat.id];
         return show(chat.id, mainMenu(), message_id);
       }
-      if (STEPS.includes(value)) session.step = value;
+      if (stepsOf(session).includes(value)) session.step = value;
       break;
     case 'keep':
       if (ANSWERS[value]?.(draft)) return next(value);
@@ -795,6 +864,12 @@ function applyAnswer(session, msg) {
     case 'who':
       draft.r = cut(text, 40);
       return null;
+    case 'words': {
+      const { length } = [...text];
+      if (length > MAX_WORDS) return `Задовго: має бути не більше ${MAX_WORDS} символів, а тут ${length}. Скороти й надішли ще раз.`;
+      draft.gr = text;
+      return null;
+    }
     case 'day': {
       // «16.01», «16.01 18:30» або «16.01 о 18:30»
       const [day, hour] = text.split(/[\s,]+(?:об?\s+)?/);
@@ -870,7 +945,7 @@ export async function handleMessage(state, msg) {
   const [, managed] = text.match(/^\/start bizChat(\d+)$/) ?? [];
   if (managed) return show(chatId, sharingView(state, managed));
   if (text.startsWith('/notes') || text === NOTES_LABEL) return handleNotebook(state, chatId, ['all']);
-  if (text.startsWith('/new') || text === NEW_INVITE_LABEL) return startWizard(state, chatId, msg.from);
+  if (text.startsWith('/new') || text === NEW_INVITE_LABEL) return startWizard(state, chatId, newDraft(msg.from));
 
   if (text.startsWith('/cancel')) {
     delete state.sessions[chatId];
@@ -883,7 +958,7 @@ export async function handleMessage(state, msg) {
     if (session && (session.step !== 'who' || session.draft.r)) {
       const name = session.draft.r ? ` для: <b>${escapeHtml(session.draft.r)}</b>` : '';
       return show(chatId, [
-        `Є незакінчене запрошення${name}. Продовжити?`,
+        `Є ${isCard(session.draft) ? 'незакінчена листівка' : 'незакінчене запрошення'}${name}. Продовжити?`,
         [[primary(btn('▶️ Продовжити', `go:${session.step}`))], [btn('🔄 Почати заново', 'go:menu')]],
       ]);
     }
@@ -963,9 +1038,11 @@ async function main() {
     for (const update of result) {
       state.offset = update.update_id + 1;
       log(update.callback_query ? `кнопка ${update.callback_query.data}` : 'повідомлення');
-      await handleUpdate(state, update);
+      if (!postpone(state, update)) await handleUpdate(state, update);
       fs.writeFileSync(STATE_PATH, JSON.stringify(state, null, 2));
     }
+    // Повна сотня означає, що Telegram віддав ще не все
+    if (result.length < 100) await handleMissed(state);
   }
 }
 

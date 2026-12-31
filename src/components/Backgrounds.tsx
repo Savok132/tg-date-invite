@@ -37,6 +37,25 @@ export function IntroBg() {
   );
 }
 
+/** Відʼємна затримка розкидає сніжинки по всьому екрану вже в першому кадрі */
+export function SnowBg() {
+  return (
+    <div className="snow-bg" aria-hidden="true">
+      {Array.from({ length: 32 }, (_, i) => (
+        <span
+          key={i}
+          style={{
+            left: `${(i * 37) % 100}%`,
+            width: 4 + (i % 5) * 2,
+            animationDuration: `${9 + (i % 7) * 1.5}s`,
+            animationDelay: `${i * -1.7}s`,
+          }}
+        />
+      ))}
+    </div>
+  );
+}
+
 export function FloatingHeartsBg() {
   return (
     <div className="floating-hearts-bg" aria-hidden="true">

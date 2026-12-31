@@ -76,6 +76,8 @@ export interface InviteConfig {
   ticket: TicketInfo;
   /** Кольорова тема */
   theme: InviteTheme;
+  /** Слова новорічної листівки: з ними замість запрошення відкривається CardViewer */
+  greeting?: string;
 }
 
 export interface StageChoice {

@@ -22,10 +22,12 @@ const {
   encodeCompact,
   handleCallback,
   handleMessage,
+  handleMissed,
   handleUpdate,
   parseCustomOptions,
   parseDate,
   parseTime,
+  postpone,
   splitEmoji,
   voicesDone,
 } = await import('./index.mjs');
@@ -77,9 +79,12 @@ const notes = () => fs.readFileSync(NOTES, 'utf8');
 /** Повідомлення в чаті, до якого власник підключив бота */
 const friend = { id: 5, first_name: '<Оля>' };
 const voice = { file_id: 'a', duration: 67 };
+const now = () => Math.floor(Date.now() / 1000);
+const inChat = (extra) => ({
+  business_message: { business_connection_id: 'c', chat: friend, from: friend, message_id: 9, date: now(), ...extra },
+});
 async function receive(extra) {
-  const business_message = { business_connection_id: 'c', chat: friend, from: friend, message_id: 9, date: 1_800_000_000, ...extra };
-  await handleUpdate(state, { business_message });
+  await handleUpdate(state, inChat(extra));
   await voicesDone();
 }
 
@@ -211,6 +216,53 @@ test('/start пропонує продовжити незакінчене зап
   await say('/new');
   await say('/start');
   assert.equal(session(), undefined);
+});
+
+test('новорічна листівка: імʼя, слова — і посилання, яке сайт читає без втрат', async () => {
+  const words = 'Хай рік буде теплим 💛\n\nІ щоб <тихо> & спокійно!';
+  await say('/start');
+  await tap('🎄 Новорічна листівка');
+  assert.match(lastText(), /Крок 1 з 2 · Кому листівка\?/);
+  await say('<Оля>');
+  assert.match(lastText(), /Крок 2 з 2 · Що написати\?/);
+
+  // Задовгі слова не обрізаються мовчки, а смайлик — це один символ
+  await say('💛'.repeat(601));
+  assert.match(calls.at(-2).text, /не більше 600 символів, а тут 601/);
+  assert.equal(session().step, 'words');
+
+  // «Назад», кнопка давнього запрошення й /start нічого не гублять
+  await tap('← Назад');
+  assert.equal(session().step, 'who');
+  await tap('✓ <Оля>');
+  for (const data of ['done:plan', 'loc:park', 'keep:words', 'go:day']) await press(data);
+  assert.deepEqual(session().draft, { gr: '', r: '<Оля>' });
+  await say('/start');
+  assert.match(lastText(), /незакінчена листівка для: <b>&lt;Оля&gt;<\/b>/);
+  await tap('▶️ Продовжити');
+
+  // Telegram не прийняв повідомлення: набирати слова знову не треба
+  failSending = true;
+  await say(words);
+  failSending = false;
+  await say('/start');
+  await tap('▶️ Продовжити');
+  await tap('✓ Хай рік буде теплим 💛 І щоб <тихо> & спо');
+
+  const card = await lastInvite();
+  assert.deepEqual([card.recipientName, card.greeting], ['<Оля>', words]);
+  assert.equal(session(), undefined);
+  const [clean, summary] = calls.slice(-2);
+  assert.equal(clean.reply_markup, undefined);
+  const { url } = summary.reply_markup.inline_keyboard[0][0].web_app;
+  assert.ok(url.startsWith('https://example.com/invite/card.html?d='));
+  assert.equal(clean.text, `Маю для тебе дещо новорічне 🎄\n\n<a href="${url}"><b>Відкрити листівку</b></a>`);
+
+  // У запрошенні слів листівки немає
+  await answer('wiz:start');
+  await press('keep:words');
+  await press('done:plan');
+  assert.equal((await lastInvite()).greeting, undefined);
 });
 
 test('чернетка попередньої версії бота починається заново', async () => {
@@ -508,7 +560,7 @@ test('без дозволу голосове з підключеного чат�
   assert.match(lastText(), /Підключено/);
   assert.doesNotMatch(lastText(), /⚠️/);
   await connect();
-  assert.match(lastText(), /⚠️.*дозвіл відповідати/);
+  assert.match(lastText(), /⚠️.*дозвіл «Відповідати»/);
 
   calls = [];
   await receive({ text: '/start' });
@@ -579,6 +631,43 @@ test('про збій, тишу й закритий чат дізнається 
   await receive({ voice });
   assert.match(lastText(), /Не вдалося/);
   assert.ok(calls.every(({ chat_id = 1 }) => chat_id === 1));
+});
+
+test('після вимкнення бот бере з кожного чату лише два останні голосові, а свіжі всі', async (t) => {
+  const heard = [];
+  t.mock.method(speech, 'recognize', async (bytes) => {
+    heard.push(`${bytes}`);
+    return 'Привіт';
+  });
+  const old = (file_id, extra) => inChat({ voice: { file_id, duration: 1 }, date: now() - 600, ...extra });
+  const other = { id: 7, first_name: 'Ігор' };
+  // Тут текст бачать обоє, тож і власне голосове — одне з двох
+  state.shared = { [other.id]: true };
+  const backlog = [
+    old('a'),
+    old('b'),
+    old('c', { chat: other, from: other }),
+    old('d', { voice: undefined, video_note: { file_id: 'd', duration: 1 } }),
+    old('e'),
+    // Той самий співрозмовник, але в іншому акаунті власника
+    old('f', { business_connection_id: 'second' }),
+    old('g', { chat: other, from: user }),
+  ];
+  assert.ok(backlog.every((update) => postpone(state, update)));
+  await handleMissed(state);
+  await handleMissed(state);
+  await voicesDone();
+  assert.deepEqual(heard, ['d', 'e', 'c', 'g', 'f']);
+
+  const others = [
+    inChat({ voice }),
+    old('h', { voice: undefined }),
+    // Текст із цього чату бачить лише власник, тому його голосове не має витісняти чужих
+    old('i', { from: user }),
+    { message: { voice, date: 0 } },
+    { callback_query: {} },
+  ];
+  for (const update of others) assert.equal(postpone(state, update), false);
 });
 
 test('голосові йдуть по черзі, збій одного не зупиняє решти, а довгий текст ділиться', async (t) => {

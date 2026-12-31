@@ -46,11 +46,18 @@ const readyLink = async (p) => {
 };
 
 await step('картинка посилання: лежить на сайті, розмір і вага підходять месенджерам', () => {
-  const html = fs.readFileSync(path.join(dist, 'index.html'), 'utf8');
-  const [, file] = html.match(/og:image" content="https:\/\/[^"]+\/tg-date-invite\/([^"]+)"/);
-  const png = fs.readFileSync(path.join(dist, file));
-  assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1200, 630]);
-  assert.ok(png.length < 600_000, `${png.length} байтів`);
+  for (const [page, title, picture] of [
+    ['index.html', 'Особливе запрошення 💌', 'og.png'],
+    ['card.html', 'Новорічна листівка 🎄', 'og-card.png'],
+  ]) {
+    const html = fs.readFileSync(path.join(dist, page), 'utf8');
+    for (const tag of [`<title>${title}</title>`, `og:title" content="${title}"`]) assert.ok(html.includes(tag), tag);
+    const [, file] = html.match(/og:image" content="https:\/\/[^"]+\/tg-date-invite\/([^"]+)"/);
+    assert.equal(file, picture);
+    const png = fs.readFileSync(path.join(dist, file));
+    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1200, 630]);
+    assert.ok(png.length < 600_000, `${png.length} байтів`);
+  }
 });
 
 await step('телефон: від серця до відповіді без username', async () => {
@@ -353,6 +360,58 @@ await step('зіпсоване посилання: зрозуміле повід
   await p.waitText('Створи своє Telegram-запрошення');
   assert.equal(await p.evaluate('location.search'), '');
   await p.close();
+});
+
+const cardLink = (c, extra = '') => `${pages.base}card.html?d=${encodeCompact(c)}${extra}`;
+const dusk = (p) => p.evaluate("getComputedStyle(document.querySelector('.card-dusk')).opacity");
+await step('новорічна листівка: темне вікно, світло, слова', async () => {
+  const gr = 'Олю, хай рік буде теплим 💛\n\nІ щоб <тихо> & спокійно!';
+  const title = (page) => page.evaluate('document.querySelector(".card-sheet h1").innerText');
+  const words = (page) => page.evaluate('document.querySelector(".card-words").innerText');
+  const p = await chrome.newPage(cardLink({ r: 'Оля', gr }, '#tgWebAppVersion=8.0&tgWebAppPlatform=android'), { mobile: true });
+  await p.waitText('Для: Оля');
+  await sleep(600);
+  assert.doesNotMatch(await p.text(), /теплим/, 'слів не видно, поки у вікні темно');
+  // Відʼємні затримки: сніг уже посеред екрана, а не чекає вгорі
+  assert.ok(await p.evaluate(`[...document.querySelectorAll('.snow-bg span')].filter((f) => f.getBoundingClientRect().top > innerHeight / 3).length > 8`));
+  await p.shot(path.join(shots, '21-dark-window.png'));
+  // Світло вмикається дотиком будь-де, а не лише на кнопці
+  await p.tapAt({ x: 60, y: 60 });
+  await p.waitText('З Новим роком');
+  await sleep(2600);
+  assert.equal(await dusk(p), '0', 'світло горить');
+  assert.match(await title(p), /^З Новим роком,\s+Олю!$/);
+  assert.equal(await words(p), gr.replace('Олю, х', 'Х'), 'імʼя не повторюється');
+  const shift = await p.evaluate(`(() => {
+    const box = document.querySelector('.card-words');
+    const line = document.createRange();
+    line.selectNodeContents(box.firstChild);
+    const [a, b] = [line, box].map((r) => r.getBoundingClientRect());
+    return Math.abs(a.left + a.right - b.left - b.right) / 2;
+  })()`);
+  assert.ok(shift < 1, `смайлик зсунув слова з середини на ${shift} px`);
+  await p.shot(path.join(shots, '22-greeting.png'));
+  await p.tap('Ще раз');
+  await p.waitText('Увімкни світло');
+  assert.notEqual(await dusk(p), '0', 'знову темно');
+  assert.deepEqual(p.logs, []);
+  await p.close();
+
+  // Без імені, з темним першим кадром і без руху, якщо людина його вимкнула
+  const calm = await chrome.newPage(cardLink({ gr }), { mobile: true });
+  await calm.waitText('Новорічна листівка');
+  assert.equal(await calm.evaluate('document.documentElement.dataset.theme'), 'card');
+  const top = () => calm.evaluate(`document.querySelector('.snow-bg span').getBoundingClientRect().top`);
+  await calm.s('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  await sleep(200);
+  const before = await top();
+  await sleep(400);
+  assert.equal(await top(), before, 'сніг завмер');
+  await calm.tap('.card-switch');
+  await calm.waitText('З Новим роком!');
+  assert.equal(await dusk(calm), '0', 'світло без блимання');
+  assert.equal(await words(calm), gr);
+  await calm.close();
 });
 
 await step('старе посилання з #data= відкривається', async () => {
@@ -720,6 +779,15 @@ for (const width of [320, 360, 390]) {
     await check(v, 'квиток');
     await v.shot(path.join(shots, `ticket-${width}.png`));
     await v.close();
+
+    // Найдовші слова, які приймає бот, ще й без жодного пробілу посередині
+    const gr = `Олександра-Катерина, ${'нехай усе буде добре. '.repeat(23)}\n${'довго'.repeat(14)}`;
+    const c = await chrome.newPage(cardLink({ r: 'Олександра-Катерина', gr }), { mobile: true, width, height: 740 });
+    await c.waitText('Увімкни світло'); await check(c, 'темне вікно');
+    await c.tap('.card-switch'); await c.waitText('З Новим роком'); await sleep(1800); await check(c, 'листівка');
+    await c.shot(path.join(shots, `card-${width}.png`));
+    await c.tap('Ще раз'); await c.waitText('Увімкни світло');
+    await c.close();
     assert.deepEqual(found, []);
   });
 }

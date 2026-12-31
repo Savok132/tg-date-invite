@@ -1026,6 +1026,272 @@
   line-height: 1.45;
 }
 
+/* New Year card */
+.snow-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.snow-bg span {
+  position: absolute;
+  top: -12px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #fff;
+  opacity: 0.8;
+  animation: snowFall linear infinite;
+}
+
+.card-page {
+  position: relative;
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  overflow: hidden;
+  font-family: 'Arsenal', var(--font-sans);
+  background: var(--bg-top) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='150' fill='%23fff' fill-opacity='.05'%3E%3Crect x='12' y='16' width='46' height='15' rx='3'/%3E%3Crect x='62' y='16' width='28' height='15' rx='3'/%3E%3Crect x='34' y='35' width='46' height='15' rx='3'/%3E%3Crect x='118' y='92' width='46' height='15' rx='3'/%3E%3Crect x='96' y='111' width='46' height='15' rx='3'/%3E%3C/svg%3E");
+  transition: background-color 0.9s 0.2s;
+}
+
+.card-page[data-lit] {
+  background-color: var(--bg-bottom);
+}
+
+/* Світло з вікна лягає на стіну */
+.card-page::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 50% 15rem, rgba(255, 210, 130, 0.42), transparent 23rem);
+  opacity: 0;
+  transition: opacity 0.9s 0.3s;
+}
+
+.card-page[data-lit]::before {
+  opacity: 1;
+}
+
+/* Вікно, аркуш під ним і підказка. На низькому екрані вікно меншає, щоб слова було видно одразу */
+.card-column {
+  position: relative;
+  width: min(100%, 26rem);
+  width: min(100%, 26rem, max(58svh, 18rem));
+  margin: auto;
+  padding: 12px 0 28px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.card-scene {
+  width: 100%;
+  overflow: visible;
+}
+
+.card-dusk {
+  opacity: 0.9;
+}
+
+.card-page[data-lit] .card-dusk {
+  opacity: 0;
+  animation: lampOn 0.8s;
+}
+
+.card-eyes {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: catBlink 5s infinite;
+}
+
+/* Котики блимають не одночасно */
+g + g > .card-eyes {
+  animation-delay: -2.2s;
+}
+
+.card-pupil {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 0.5s 0.5s;
+}
+
+.card-page[data-lit] .card-pupil {
+  transform: scaleX(0.62);
+}
+
+.card-tail {
+  fill: none;
+  stroke-width: 10px;
+  stroke-linecap: round;
+  stroke-dasharray: 1 3;
+  stroke-dashoffset: 1.02;
+  transition: stroke-dashoffset 1s ease-in-out 0.8s;
+}
+
+.card-page[data-lit] .card-tail {
+  stroke-dashoffset: 0;
+}
+
+/* Лампочки загоряються одна за одною знизу вгору, остання — зірка */
+.card-bulb,
+.card-ray,
+.card-halo {
+  transition: fill 0.3s, opacity 0.3s;
+  transition-delay: calc(0.5s + var(--n, 9) * 0.1s);
+}
+
+.card-bulb {
+  fill: #54776c;
+}
+
+.card-halo {
+  opacity: 0;
+}
+
+.card-ray {
+  fill: #8b9474;
+}
+
+.card-ray.dark {
+  fill: #6c765a;
+}
+
+.card-page[data-lit] .card-bulb {
+  fill: #ffeeb8;
+}
+
+.card-page[data-lit] .card-halo {
+  opacity: 0.8;
+}
+
+.card-page[data-lit] .card-ray {
+  fill: #ffe9ae;
+}
+
+.card-page[data-lit] .card-ray.dark {
+  fill: #f0b14c;
+}
+
+/* Аркуш висить під підвіконням: спершу видно саме мереживо, а при світлі він розгортається донизу */
+.card-sheet {
+  --accent-strong: #b02a42;
+  position: relative;
+  z-index: 2;
+  width: 84%;
+  margin-top: -2.5%;
+  display: grid;
+  grid-template-rows: 0fr;
+}
+
+.card-page[data-lit] .card-sheet {
+  grid-template-rows: 1fr;
+  transition: grid-template-rows 1.1s cubic-bezier(0.3, 0.8, 0.3, 1) 0.6s;
+}
+
+.card-sheet > div {
+  min-height: 0;
+  overflow: hidden;
+  text-align: center;
+  color: #2c2b29;
+  background: linear-gradient(rgba(10, 34, 36, 0.16), transparent 12px), #fffaf0;
+}
+
+.card-sheet::after {
+  content: '';
+  height: 24px;
+  margin-top: -1px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill-rule='evenodd'%3E%3Cpath fill='%230a2224' fill-opacity='.28' d='M-1 4H25V11H24A12 12 0 0 1 0 11H-1Z'/%3E%3Cpath fill='%23fffaf0' d='M-1 0H25V6H24A12 12 0 0 1 0 6H-1ZM12 6.5C9 9 9 12 12 14 15 12 15 9 12 6.5ZM4.5 3A1.6 1.6 0 1 0 4.6 3ZM19.5 3A1.6 1.6 0 1 0 19.6 3Z'/%3E%3C/svg%3E") 0 0 / 24px 24px round no-repeat;
+}
+
+.card-sheet h1 {
+  margin: 28px 12px 0;
+  font: 900 min(2rem, 8.2vw) / 1.1 'Vollkorn', Georgia, serif;
+  color: #c8344c;
+}
+
+/* Імʼя більше за заголовок, а довге меншає, щоб лишитися в одному рядку, і лише найдовше переноситься */
+.card-sheet h1 span {
+  display: block;
+  font-size: clamp(0.8em, calc(13em / var(--n)), 1.9em);
+  overflow-wrap: anywhere;
+}
+
+.card-words {
+  margin: 12px 20px 0;
+  font-size: 1.16rem;
+  line-height: 1.45;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+/* Смайлик звисає праворуч, а самі слова стоять рівно посередині */
+.card-words span {
+  display: inline-block;
+  width: 0;
+  white-space: pre;
+}
+
+.card-sheet .back-link {
+  margin: 14px 0 6px;
+  font-size: 0.95rem;
+  color: #6d6759;
+}
+
+.card-switch {
+  position: relative;
+  z-index: 2;
+  margin-top: 18px;
+  padding: 0 16px;
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  font-size: 1.25rem;
+  overflow-wrap: anywhere;
+  color: #fffaf0;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Світло вмикається дотиком будь-де */
+.card-switch::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+}
+
+.card-switch span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 22px;
+  border-radius: 99px;
+  font-weight: 700;
+  color: #14423a;
+  background: #ffdf9c;
+  animation: heartBeat 2.6s ease-in-out infinite;
+}
+
+/* Енергозбереження на телефоні теж вмикає цей режим: сніг завмирає, а не зникає, світло вмикається одразу */
+@media (prefers-reduced-motion: reduce) {
+  .snow-bg span {
+    animation-play-state: paused;
+  }
+
+  .card-page,
+  .card-page *,
+  .card-page *::before,
+  .card-page::before {
+    transition: none !important;
+  }
+
+  .card-page[data-lit] .card-dusk,
+  .card-eyes,
+  .card-switch span {
+    animation: none;
+  }
+}
+
 /* Soft floating hearts background */
 .floating-hearts-bg {
   position: absolute;

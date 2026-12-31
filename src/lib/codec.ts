@@ -40,6 +40,7 @@ export interface CompactInvite {
   le?: string; // locationEmoji
   lu?: string; // locationUrl
   no?: string; // ticket note
+  gr?: string; // greeting. Листівку збирає лише бот, тому в toCompact його немає
 }
 
 export function bytesToBase64Url(bytes: Uint8Array): string {
@@ -118,6 +119,7 @@ export function fromCompact(c: CompactInvite): InviteConfig {
     questionNoLabel: c.nl ?? base.questionNoLabel,
     dodgingNo: c.dg === undefined ? base.dodgingNo : Boolean(c.dg),
     theme: c.th || base.theme,
+    greeting: c.gr,
     media: {
       // Власний відеокружок у посилання не влазить: без нього показуємо картинку, а не порожнє місце
       type: c.mt === 'circle' && !c.mu ? 'image' : c.mt || base.media.type,
