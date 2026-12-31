@@ -1245,11 +1245,7 @@ g + g > .card-eyes {
   margin-top: 18px;
   padding: 0 16px;
   display: grid;
-  justify-items: center;
-  gap: 14px;
   font-size: 1.25rem;
-  overflow-wrap: anywhere;
-  color: #fffaf0;
   -webkit-tap-highlight-color: transparent;
 }
 
